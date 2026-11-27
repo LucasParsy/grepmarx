@@ -177,14 +177,26 @@ def sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports):
     in order to avoid issues with shell limits. The maximum number of files
     for a specific scan is defined in utils.OPENGREP_MAX_FILES.
 
+    Each opengrep execution produces the JSON report (always, used to load
+    results) plus the SARIF / text exports if selected, in a single run.
+
     Args:
         analysis (Analysis): analysis to populate with opengrep results
         files_to_scan (list): files' paths to be scanned
         project_rules_path (str): path to the folder with opengrep YML rules
         ignore (list): patterns of paths / filenames to skip
+        exports (list): additional export formats ("SARIF", "TEXT")
     """
     current_app.logger.info("[Analysis %i] Starting SAST scan (opengrep)", analysis.id)
-    total_scans = int(len(files_to_scan) / OPENGREP_MAX_FILES) + 1
+    reports_path = os.path.join(
+        PROJECTS_SRC_PATH, str(analysis.project.id), RESULT_FOLDER
+    )
+    os.makedirs(reports_path, exist_ok=True)
+    # Remove reports from a previous scan, which may have had more chunks
+    for old_report in glob(os.path.join(reports_path, "sast_report_*")):
+        os.remove(old_report)
+    files_to_scan = remove_ignored_files(files_to_scan, ignore)
+    total_scans = -(-len(files_to_scan) // OPENGREP_MAX_FILES)
     # Run opengrep multiple times if there is a lot of files to avoid issues with shell limits
     for i in range(0, len(files_to_scan), OPENGREP_MAX_FILES):
         current_app.logger.info(
@@ -194,44 +206,28 @@ def sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports):
             total_scans,
         )
         files_chunk = files_to_scan[i : i + OPENGREP_MAX_FILES]
-        sast_result_json = opengrep_invoke_json(files_chunk, project_rules_path, ignore)
-        ## if sarif select start scan with sarif export 
+        outputs = {"json": os.path.join(reports_path, f"sast_report_{i}.json")}
         if "SARIF" in exports:
-            sast_result_sarif = opengrep_invoke_sarif(files_chunk, project_rules_path, ignore)
-        ## if text select start scan with sarif export 
+            outputs["sarif"] = os.path.join(reports_path, f"sast_report_{i}.sarif")
         if "TEXT" in exports:
-            sast_result_text = opengrep_invoke_text(files_chunk, project_rules_path, ignore)
-        # Save results on disk to allow download
-        save_sast_result_json(analysis, sast_result_json, i)
-        ## if sarif select save sarif export 
-        if "SARIF" in exports:
-            save_sast_result_sarif(analysis, sast_result_sarif, i)
-        ## if text select save sarif export 
-        if "TEXT" in exports:
-            save_sast_result_text(analysis, sast_result_text, i)
-
+            outputs["text"] = os.path.join(reports_path, f"sast_report_{i}.txt")
+        res = opengrep_invoke(analysis, files_chunk, project_rules_path, outputs)
         # Load results into the analysis object
-        load_sast_scan_results(analysis, sast_result_json)
-        current_app.logger.info(
-            "[Analysis %i] SAST scan (opengrep) finished", analysis.id
-        )
+        load_sast_scan_results(analysis, res)
+    current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
 
 
-def opengrep_invoke_json(files_to_scan, project_rules_path, ignore):
+def opengrep_invoke(analysis, files_to_scan, project_rules_path, outputs):
     """Launch a opengrep scan.
 
     Args:
+        analysis (Analysis): corresponding analysis (for logging)
         files_to_scan (list): files' paths to be scanned
         project_rules_path (str): path to the folder with opengrep YML rules
-        ignore (list): patterns of paths / filenames to skip
-
-    Returns:
-        [str]: Opengrep JSON output
+        outputs (dict): output format ("json", "sarif", "text") -> destination file path
     """
-    files_to_scan = remove_ignored_files(files_to_scan, ignore)
     if len(files_to_scan) <= 0:
-        return ""
-    result = ""
+        return
     cmd = [
         OPENGREP,
         "scan",
@@ -239,8 +235,14 @@ def opengrep_invoke_json(files_to_scan, project_rules_path, ignore):
         project_rules_path,
         "--dataflow-traces",
         "--disable-nosem",
-        "--json",
-    ] + files_to_scan
+        "--json"
+    ]
+    cmd += [f"--{fmt}-output={path}" for fmt, path in outputs.items()]
+    cmd += files_to_scan
+    current_app.logger.info(
+        "[Analysis %i] Opengrep outputs: %s", analysis.id, ", ".join(outputs.values())
+    )
+    result = ""
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, timeout=OPENGREP_TIMEOUT
@@ -251,145 +253,7 @@ def opengrep_invoke_json(files_to_scan, project_rules_path, ignore):
             "Opengrep scan was cancelled because exceeding defined timeout (%i seconds)",
             OPENGREP_TIMEOUT,
         )
-
     return result
-
-def opengrep_invoke_sarif(files_to_scan, project_rules_path, ignore):
-    """Launch a opengrep scan.
-
-    Args:
-        files_to_scan (list): files' paths to be scanned
-        project_rules_path (str): path to the folder with opengrep YML rules
-        ignore (list): patterns of paths / filenames to skip
-
-    Returns:
-        [str]: Opengrep SARIF output
-    """
-    files_to_scan = remove_ignored_files(files_to_scan, ignore)
-    if len(files_to_scan) <= 0:
-        return ""
-    result = ""
-    cmd = [
-        OPENGREP,
-        "scan",
-        "--config",
-        project_rules_path,
-        "--dataflow-traces",
-        "--disable-nosem",
-        "--sarif",
-        "--sarif-output=semgrep.sarif",
-    ] + files_to_scan
-    try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=OPENGREP_TIMEOUT
-        ).stdout
-    # Other exceptions will be catched in async_scan()
-    except subprocess.TimeoutExpired:
-        current_app.logger.warning(
-            "Opengrep scan was cancelled because exceeding defined timeout (%i seconds)",
-            OPENGREP_TIMEOUT,
-        )
-
-    return result
-
-def opengrep_invoke_text(files_to_scan, project_rules_path, ignore):
-    """Launch a opengrep scan.
-
-    Args:
-        files_to_scan (list): files' paths to be scanned
-        project_rules_path (str): path to the folder with opengrep YML rules
-        ignore (list): patterns of paths / filenames to skip
-
-    Returns:
-        [str]: Opengrep TEXT output
-    """
-    files_to_scan = remove_ignored_files(files_to_scan, ignore)
-    if len(files_to_scan) <= 0:
-        return ""
-    result = ""
-    cmd = [
-        OPENGREP,
-        "scan",
-        "--config",
-        project_rules_path,
-        "--dataflow-traces",
-        "--disable-nosem",
-        "--text",
-        "--text-output=semgrep.txt",
-    ] + files_to_scan
-    try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=OPENGREP_TIMEOUT
-        ).stdout
-    # Other exceptions will be catched in async_scan()
-    except subprocess.TimeoutExpired:
-        current_app.logger.warning(
-            "Opengrep scan was cancelled because exceeding defined timeout (%i seconds)",
-            OPENGREP_TIMEOUT,
-        )
-
-    return result
-
-
-def save_sast_result_json(analysis, sast_result, step):
-    """Save Opengrep JSON results as a file in the project's directory.
-
-    Args:
-        analysis (Analysis): corresponding analysis
-        sast_result (str): Opengrep JSON results as string
-    """
-    filename = os.path.join(
-        PROJECTS_SRC_PATH,
-        str(analysis.project.id),
-        RESULT_FOLDER,
-        f"sast_report_{step}.json",
-    )
-    current_app.logger.info(
-        "[Analysis %i] Saving opengrep results on disk: %s", analysis.id, filename
-    )
-    f = open(filename, "a")
-    f.write(sast_result)
-    f.close()
-
-def save_sast_result_sarif(analysis, sast_result, step):
-    """Save Opengrep SARIF results as a file in the project's directory.
-
-    Args:
-        analysis (Analysis): corresponding analysis
-        sast_result (str): Opengrep SARIF results as string
-    """
-    filename = os.path.join(
-        PROJECTS_SRC_PATH,
-        str(analysis.project.id),
-        RESULT_FOLDER,
-        f"sast_report_{step}.sarif",
-    )
-    current_app.logger.info(
-        "[Analysis %i] Saving opengrep results on disk: %s", analysis.id, filename
-    )
-    f = open(filename, "a")
-    f.write(sast_result)
-    f.close()
-
-def save_sast_result_text(analysis, sast_result, step):
-    """Save Opengrep TEXT results as a file in the project's directory.
-
-    Args:
-        analysis (Analysis): corresponding analysis
-        sast_result (str): Opengrep TEXT results as string
-    """
-    filename = os.path.join(
-        PROJECTS_SRC_PATH,
-        str(analysis.project.id),
-        RESULT_FOLDER,
-        f"sast_report_{step}.txt",
-    )
-    current_app.logger.info(
-        "[Analysis %i] Saving opengrep results on disk: %s", analysis.id, filename
-    )
-    f = open(filename, "a")
-    f.write(sast_result)
-    f.close()
 
 
 def load_sast_scan_results(analysis, opengrep_output):
