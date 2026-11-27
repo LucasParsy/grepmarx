@@ -96,9 +96,9 @@ def async_scan(self, analysis_id, scans, exports):
     
         # SAST scan: invoke opengrep if scan selected
         if "SAST" in scans :
-            files_to_scan, project_rules_path, ignore = generate_opengrep_options(analysis)
+            files_to_scan, scan_path, project_rules_path, ignore = generate_opengrep_options(analysis)
             progress(analysis, 5)
-            sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports)
+            sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports)
             progress(analysis, 30)
 
         # SCA scan: invoke depscan if scan selected
@@ -157,22 +157,29 @@ def stop_analysis(analysis):
 ##
 
 
-def remove_ignored_files(files_paths, ignore):
-    result = []
+def parse_ignore_list(ignore_string):
+    if not ignore_string:
+        return set()
+    return {p.strip() for p in re.split(r"[,\n]", ignore_string) if p.strip()}
+
+
+def remove_ignored_files(files_paths, ignore, scan_path):
+    """Args:
+        files_paths (list): on-disk paths of the files to filter
+        ignore (set): patterns of paths / filenames / extensions to skip
+        scan_path (str): root folder of the project's sources
+    """
     if not ignore:
         return files_paths
+    result = []
     for path in files_paths:
-        should_include = True
-        for data in ignore:
-            if data in path:
-                should_include = False
-                break
-        if should_include:
+        rel_path = "/" + os.path.relpath(path, scan_path).replace(os.sep, "/")
+        if not any(pattern in rel_path for pattern in ignore):
             result.append(path)
     return result
 
 
-def sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports):
+def sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports):
     """Run Opengrep, possibly multiple times if there is a lot of files,
     in order to avoid issues with shell limits. The maximum number of files
     for a specific scan is defined in utils.OPENGREP_MAX_FILES.
@@ -183,8 +190,9 @@ def sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports):
     Args:
         analysis (Analysis): analysis to populate with opengrep results
         files_to_scan (list): files' paths to be scanned
+        scan_path (str): root folder of the project's sources
         project_rules_path (str): path to the folder with opengrep YML rules
-        ignore (list): patterns of paths / filenames to skip
+        ignore (set): patterns of paths / filenames to skip
         exports (list): additional export formats ("SARIF", "TEXT")
     """
     current_app.logger.info("[Analysis %i] Starting SAST scan (opengrep)", analysis.id)
@@ -195,7 +203,14 @@ def sast_scan(analysis, files_to_scan, project_rules_path, ignore, exports):
     # Remove reports from a previous scan, which may have had more chunks
     for old_report in glob(os.path.join(reports_path, "sast_report_*")):
         os.remove(old_report)
-    files_to_scan = remove_ignored_files(files_to_scan, ignore)
+    nb_files = len(files_to_scan)
+    files_to_scan = remove_ignored_files(files_to_scan, ignore, scan_path)
+    current_app.logger.info(
+        "[Analysis %i] %i files to scan after applying ignore list (%i ignored)",
+        analysis.id,
+        len(files_to_scan),
+        nb_files - len(files_to_scan),
+    )
     total_scans = -(-len(files_to_scan) // OPENGREP_MAX_FILES)
     # Run opengrep multiple times if there is a lot of files to avoid issues with shell limits
     for i in range(0, len(files_to_scan), OPENGREP_MAX_FILES):
@@ -405,8 +420,9 @@ def generate_opengrep_options(analysis):
 
     Returns:
         files_to_scan (list): files' paths to be scanned
+        scan_path (str): root folder of the project's sources
         project_rules_path (str): path to the folder with opengrep YML rules
-        ignore (list): patterns of paths / filenames to skip
+        ignore (set): patterns of paths / filenames to skip
     """
     current_app.logger.info("[Analysis %i] Setting up opengrep options", analysis.id)
     # Define the scan path
@@ -422,10 +438,7 @@ def generate_opengrep_options(analysis):
         "[Analysis %i] Rules path: %s", analysis.id, project_rules_path
     )
     # Consolidate ignore list
-    ignore = set(
-        # Remove empty elements
-        filter(None, analysis.ignore_filenames.split(","))
-    )
+    ignore = parse_ignore_list(analysis.ignore_filenames)
     current_app.logger.info("[Analysis %i] Ignore list: %s", analysis.id, str(ignore))
     # Get all files corresponding to target extensions in project's source
     files_to_scan = list()
@@ -440,7 +453,7 @@ def generate_opengrep_options(analysis):
     current_app.logger.info(
         "[Analysis %i] Found %i files to scan", analysis.id, len(files_to_scan)
     )
-    return (files_to_scan, project_rules_path, ignore)
+    return (files_to_scan, scan_path, project_rules_path, ignore)
 
 
 def import_rules(analysis, rule_folder):

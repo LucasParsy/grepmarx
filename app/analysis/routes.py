@@ -140,7 +140,6 @@ def scans_launch():
         # Create a new analysis
         project.analysis = Analysis(
             rule_packs=selected_rule_packs,
-            ignore_paths=scan_form.ignore_paths.data,
             ignore_filenames=scan_form.ignore_filenames.data,
         )
         # Set rule folder for the project

@@ -163,9 +163,9 @@
                             <div class="row">
                                 <div class="col-md-12 mb-3">
                                     <div>
-                                        <label for="scan-ignore-files" class="form-label">Ignore filenames, directorys or extensions</label>
+                                        <label for="scan-ignore-files" class="form-label">Ignore filenames, directories or extensions</label>
                                         {{ form.ignore_filenames(
-                                        placeholder="Enter a list of comma-separated filenames, directorys or extensions to ignore",
+                                        placeholder="Comma or newline separated patterns, matched against the path inside the project (eg. /test/, .min.js, mock)",
                                         class="form-control", rows="4") }}
                                     </div>
                                 </div>
