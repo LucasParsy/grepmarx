@@ -1,0 +1,93 @@
+# CLAUDE.md
+
+Context for Claude Code sessions on grepmarx. Keep it current when something here changes.
+
+## Project
+
+Grepmarx: Flask web GUI for application security scans of uploaded source archives:
+opengrep (SAST), owasp-depscan + cdxgen (SCA), Microsoft ApplicationInspector, scc
+(lines of code). Maintained fork of Orange-Cyberdefense/grepmarx (upstream unmaintained),
+breaking reworks are fine. The long-term plan (phases: upgrades, data model rework,
+filtering UI, incremental scans, REST API/MCP/chatbot, CodeQL) is in `ROADMAP.md`, a
+local file ignored by git: read it before starting work and keep it updated.
+
+Layout: `app/` holds the blueprints `base` (auth, dashboard, teams), `administration`
+(users, rule repos, LDAP), `projects`, `analysis` (scans, workbench, celery task in
+`analysis/util.py`) and `rules`; `config.py`, `constants.py` (tool paths, statuses);
+`app/third-party/` holds the vendored binaries. `migrations/` (Alembic via
+Flask-Migrate), `tests/` (pytest suite), `tools/compare/` (before/after comparison),
+`docker/alpine/` (single-container image + devcontainer), `Dockerfile` +
+`docker-compose.yml` (multi-container deployment).
+
+## Working conventions
+
+- Commit directly on `main`, only when asked; never push unless asked.
+- Write detailed commit messages and docstrings; the maintainer trims them by hand.
+- Type-annotate new or rewritten functions (at least signatures). Code must run on
+  Python 3.12 (devcontainer) and 3.13 (main Dockerfile).
+- Every change is verified with the test suite; tests are adapted with each feature
+  (e.g. the future REST API will need its own tests and fixtures).
+
+## Dev environment (VS Code devcontainer, Alpine, `docker/alpine/Dockerfile` target `dev`)
+
+- venv `/opt/venv` (Python 3.12); `postCreateCommand` installs `requirements-pgsql.txt`
+  and `requirements-dev.txt`. Redis and PostgreSQL 17 are started by
+  `grepmarx-services services` (state, logs, socket in `/var/lib/grepmarx`).
+- The app itself is **not** started automatically: run the VS Code compound
+  "Grepmarx Debug" (Flask + Celery). Scans go to the `scans` queue (celery
+  `task_routes` in `app/config.py`): a worker started without `-Q scans` never picks
+  them up, and scans stay "pending". Worker logs go to its terminal; each scan also
+  logs to `data/projects/<project id>/logs/<analysis id>.log`. Queued tasks:
+  `redis-cli llen scans`.
+- Env: `DATABASE_URL=postgresql+psycopg2:///grepmarx?host=/var/lib/grepmarx/run`,
+  `GREPMARX_OPENGREP` / `GREPMARX_APPLICATION_INSPECTOR` point to wrappers (the vendored
+  opengrep 1.10 and AppInspector launcher are glibc-only); the `appinspector` wrapper
+  resolves the .dll relative to the current directory, so run the app from the repo root.
+- The supervisord `app:web` / `app:worker` programs are for the `app` image only
+  (`/opt/grepmarx` doesn't exist in the devcontainer).
+
+## Testing
+
+```bash
+pytest -p no:cacheprovider                 # temp SQLite, ~25 s
+pytest -p no:cacheprovider --db postgres   # temp PostgreSQL db (devcontainer socket or GREPMARX_TEST_PG_URL), always dropped
+pytest -p no:cacheprovider --run-network   # + git clone test
+```
+
+- The suite (`tests/`) drives the real app through the Flask test client, including a
+  real opengrep + AppInspector scan (eager celery). It runs in a temporary cwd holding
+  its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
+- Expected today: 48 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
+  commit the rule: remove the `xfail` with the fix).
+- In tests, open `db_context()` only around queries, never around client requests (a
+  request reuses the current app context and its teardown detaches loaded objects).
+- For changes that shouldn't alter output (upgrades, refactors):
+  `tools/compare/compare.sh [--pg] [REV]` diffs every page/download between REV and the
+  working tree (`--pg`: PostgreSQL + real worker + git clone). Exit 0 = identical.
+- Clean-venv check on another Python (catches missing transitive deps): create a venv
+  with `uv` in a temp dir (set `UV_PYTHON_INSTALL_DIR`/`UV_CACHE_DIR` to keep uv out of
+  `~/.local`), install `requirements-pgsql.txt` + `requirements-dev.txt`, run pytest.
+
+## Pitfalls (learned the hard way)
+
+- **Never run the app against an empty database from the repo root**: the first-run code
+  (`base/routes.py`, no user yet) empties `data/projects` and `data/rules`. Use a copy.
+- Project status: `STATUS_FINISHED = 1`, `STATUS_ANALYZING = 2`. Unauthenticated
+  requests get a 403 page, not a redirect. `User.role` is a string ("0"/"1").
+- PostgreSQL: keep **psycopg2** and name it in URLs (`postgresql+psycopg2://`).
+  SQLAlchemy 2.1 maps a bare `postgresql://` to psycopg 3, with which PostgreSQL rejects
+  the string-vs-integer ID comparisons all over the code. `config.py` maps
+  `DB_ENGINE=postgresql`; a raw `DATABASE_URL` must include the driver.
+- Pinned on purpose: `chardet==5.2.0` (chardet 7 misdetects Latin-1 / Windows-1252 files
+  in the code view), `owasp-depscan==5.5.0` (6.x drops `--sync` and changes the report
+  format; the next planned upgrade, with cdxgen and a current Node LTS). `celery[redis]`
+  is needed (kombu's redis transport imports `packaging`).
+- WTForms 3.3: choices are `SelectChoice` objects; templates read
+  `choice.value` / `choice.label` (tuple unpacking breaks).
+- LDAP (flask-ldap3-login 1.x): settings live in `app.config`; `base/util.py`
+  `configure_ldap()` reloads them from the database at each LDAP login.
+- Migrations: fresh installs use `db.create_all()` + `flask db stamp head`
+  (`entrypoint.sh`, `services.sh`); the migration chain can't build a database from
+  empty. Write an Alembic migration for every schema change.
+- A scanner failure doesn't fail the scan (only logged): check the reports exist.
+- `scratchpadTest/` is a local, git-ignored scratch folder.
