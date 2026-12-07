@@ -166,6 +166,23 @@ $ flask run --host=0.0.0.0 --port=5000
 
 > Access grepmarx in browser: http://127.0.0.1:5000/
 
+## Tests
+
+The test suite drives the application end to end through Flask's test client: first run, login, rules,
+a real opengrep + ApplicationInspector scan of a small sample project, exports and administration.
+
+```bash
+$ pip install -r requirements-dev.txt
+$ pytest                  # temporary SQLite database
+$ pytest --db postgres    # temporary PostgreSQL database (server given by GREPMARX_TEST_PG_URL)
+$ pytest --run-network    # also run the tests needing internet access (git clone)
+```
+
+Tests run in a temporary working directory with a throwaway database: the `data/` folder and the
+application database are never touched. Scan tests are skipped when opengrep or ApplicationInspector
+cannot run (see `GREPMARX_OPENGREP` / `GREPMARX_APPLICATION_INSPECTOR`). In the devcontainer, everything
+is already installed and `--db postgres` uses the local server.
+
 ## Credits & Links
 
 - The web application dashboard is based on [AdminLTE Flask](https://github.com/app-generator/flask-dashboard-adminlte)

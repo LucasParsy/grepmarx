@@ -1,0 +1,2 @@
+# Development and test tools (on top of requirements.txt / requirements-pgsql.txt)
+pytest==9.2.0

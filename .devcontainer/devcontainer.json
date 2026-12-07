@@ -26,7 +26,7 @@
         "RESULT_BACKEND": "redis://localhost:6379/0"
     },
     // Keep the venv in sync with the workspace's requirements (they change during upgrades)
-    "postCreateCommand": "pip install -q -r requirements-pgsql.txt",
+    "postCreateCommand": "pip install -q -r requirements-pgsql.txt -r requirements-dev.txt",
     "postStartCommand": "grepmarx-services services",
     "forwardPorts": [5000],
     "portsAttributes": {

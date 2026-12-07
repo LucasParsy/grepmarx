@@ -1,0 +1,244 @@
+"""Projects and scans: upload, SAST + AppInspector scan, results, exports, removal.
+
+The scan runs once for the session (``scanned_project`` fixture), with the real
+opengrep and ApplicationInspector binaries; these tests are skipped when they can't run.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import zipfile
+
+import pytest
+from openpyxl import load_workbook
+
+from sample_data import SAMPLE_PROJECT_FILES, SAMPLE_RULE_ID
+
+
+@pytest.fixture
+def vulnerability(scanned_project, db_context) -> dict:
+    """The single vulnerability (sample rule) found by the scan, as plain values."""
+    from app.analysis.models import Vulnerability
+
+    with db_context():
+        vulnerabilities = Vulnerability.query.filter_by(
+            analysis_id=scanned_project["analysis_id"]
+        ).all()
+        assert len(vulnerabilities) == 1
+        vuln = vulnerabilities[0]
+        return {
+            "id": vuln.id,
+            "title": vuln.title,
+            "cwe": vuln.cwe,
+            "occurences": [
+                {
+                    "id": o.id,
+                    "file_path": o.file_path,
+                    "line_start": o.position.line_start,
+                    "match_string": o.match_string,
+                }
+                for o in vuln.occurences
+            ],
+        }
+
+
+# --- project creation -------------------------------------------------------
+
+
+def test_project_upload_extracts_sources(create_project, workdir, db_context) -> None:
+    from app import db
+    from app.projects.models import Project
+
+    project_id = create_project("upload-check")
+    extract = workdir / "data" / "projects" / str(project_id) / "extract"
+    assert sorted(
+        str(p.relative_to(extract)) for p in extract.rglob("*") if p.is_file()
+    ) == sorted(SAMPLE_PROJECT_FILES)
+    with db_context():
+        project = db.session.get(Project, project_id)
+        assert project.archive_sha256sum
+        assert project.creator.username == "admin"
+
+
+def test_project_upload_without_archive_is_rejected(client) -> None:
+    response = client.post("/projects/create", data={"name": "", "team": "Global"})
+    assert response.status_code == 403
+    errors = json.loads(response.get_data(as_text=True))
+    assert "name" in errors and "source_archive" in errors
+
+
+def test_scan_without_rule_pack_is_rejected(client, create_project, db_context) -> None:
+    from app.analysis.models import Analysis
+
+    project_id = create_project("no-rule-pack")
+    response = client.post(
+        "/analysis/scans/launch",
+        data={"project_id": str(project_id), "scans": ["SAST"], "rule_packs": []},
+    )
+    assert response.status_code == 200  # scan form shown again
+    with db_context():
+        assert Analysis.query.filter_by(project_id=project_id).count() == 0
+
+
+def test_new_scan_page(client, rule_pack_id, create_project) -> None:
+    project_id = create_project("new-scan-page")
+    response = client.get(f"/analysis/scans/new/{project_id}")
+    assert response.status_code == 200
+    assert "test pack" in response.get_data(as_text=True)
+
+
+# --- scan results -----------------------------------------------------------
+
+
+def test_scan_reports_written(scanned_project, workdir) -> None:
+    reports = workdir / "data" / "projects" / str(scanned_project["project_id"]) / "reports"
+    # merged_sast_report.sarif is only created when the SARIF export is downloaded
+    assert {
+        "inspector_report.json",
+        "sast_report_0.json",
+        "sast_report_0.sarif",
+        "sast_report_0.txt",
+    } <= set(os.listdir(reports))
+
+
+def test_scan_finds_eval_and_honors_ignore_list(vulnerability) -> None:
+    assert vulnerability["title"] == SAMPLE_RULE_ID
+    assert vulnerability["cwe"].startswith("CWE-95")
+    # test/skip.py also calls eval(), but /test/ is in the ignore list
+    assert [o["file_path"] for o in vulnerability["occurences"]] == ["src/app.py"]
+    occurence = vulnerability["occurences"][0]
+    assert occurence["line_start"] == 4
+    assert "eval(x)" in occurence["match_string"]
+
+
+def test_appinspector_results_loaded(scanned_project, db_context) -> None:
+    from app.analysis.models import AppInspector
+
+    with db_context():
+        assert AppInspector.query.filter_by(project_id=scanned_project["project_id"]).count() == 1
+
+
+def test_project_pages_after_scan(client, scanned_project) -> None:
+    project_id = scanned_project["project_id"]
+    assert client.get(f"/projects/{project_id}").status_code == 200
+    assert client.get(f"/projects/{project_id}/status").get_data(as_text=True) == "1"
+    assert client.get(f"/projects/{project_id}/progress").get_data(as_text=True) == "100"
+    assert "scanned" in client.get("/projects").get_data(as_text=True)
+    assert client.get("/dashboard").status_code == 200
+
+
+def test_workbench_lists_finding(client, scanned_project) -> None:
+    response = client.get(f"/analysis/workbench/{scanned_project['analysis_id']}")
+    assert response.status_code == 200
+    # the vulnerabilities list shows the rule id with spaces instead of dashes
+    assert SAMPLE_RULE_ID.replace("-", " ") in response.get_data(as_text=True)
+
+
+def test_occurence_views(client, vulnerability) -> None:
+    occurence_id = vulnerability["occurences"][0]["id"]
+    response = client.get(f"/analysis/occurences_table/{vulnerability['id']}")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'title="src/"' in html and 'title="app.py"' in html
+    assert "return eval(x)" in html
+    response = client.get(f"/analysis/codeview/{occurence_id}")
+    assert response.status_code == 200
+    assert "return eval(x)" in response.get_data(as_text=True)
+    assert client.get(f"/analysis/occurence_details/{occurence_id}").status_code == 200
+
+
+def test_save_occurence_status(client, vulnerability, db_context) -> None:
+    from app import db
+    from app.analysis.models import Occurence
+    from app.constants import CONFIRMED
+
+    occurence_id = vulnerability["occurences"][0]["id"]
+    response = client.get(
+        f"/analysis/occurences_table/{occurence_id}/save_status"
+        f"?vulnerabilityId={vulnerability['id']}&status={CONFIRMED['id']}"
+    )
+    assert response.status_code == 200
+    assert response.is_json
+    with db_context():
+        assert db.session.get(Occurence, occurence_id).status == CONFIRMED["id"]
+
+
+def test_appinspector_page(client, scanned_project, db_context) -> None:
+    from app.analysis.models import AppInspector
+
+    with db_context():
+        inspector_id = (
+            AppInspector.query.filter_by(project_id=scanned_project["project_id"]).one().id
+        )
+    assert client.get(f"/analysis/inspector/{inspector_id}").status_code == 200
+
+
+def test_dependencies_pages(client, scanned_project) -> None:
+    # SCA (depscan) is not part of this scan: the pages must work with no dependency
+    analysis_id = scanned_project["analysis_id"]
+    assert client.get(f"/analysis/dependencies/{analysis_id}").status_code == 200
+    response = client.get(f"/analysis/{analysis_id}/dependencies/export/csv")
+    assert response.status_code == 200
+    assert response.content_type.startswith("text/csv")
+    response = client.post(
+        f"/analysis/{analysis_id}/dependencies/export/md",
+        data={"analysis_id": str(analysis_id), "dependency_column": []},
+    )
+    assert response.status_code == 200
+
+
+# --- exports ------------------------------------------------------------------
+
+
+def test_xls_export(client, scanned_project) -> None:
+    response = client.get(f"/projects/xls_export/{scanned_project['project_id']}")
+    assert response.status_code == 200
+    workbook = load_workbook(io.BytesIO(response.data))
+    cells = [
+        str(cell)
+        for sheet in workbook.worksheets
+        for row in sheet.iter_rows(values_only=True)
+        for cell in row
+        if cell is not None
+    ]
+    assert any(SAMPLE_RULE_ID in cell for cell in cells)
+
+
+def test_sarif_export(client, scanned_project) -> None:
+    response = client.get(f"/projects/{scanned_project['project_id']}/download_sarif_export")
+    assert response.status_code == 200
+    sarif = json.loads(response.data)
+    results = [result for run in sarif["runs"] for result in run["results"]]
+    assert len(results) == 1
+    assert results[0]["ruleId"].endswith(SAMPLE_RULE_ID)
+
+
+def test_sources_download(client, scanned_project) -> None:
+    response = client.get(f"/projects/{scanned_project['project_id']}/download_sources")
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        assert sorted(archive.namelist()) == sorted(SAMPLE_PROJECT_FILES)
+
+
+def test_scan_log_download(client, scanned_project) -> None:
+    response = client.get(f"/projects/{scanned_project['project_id']}/download_analysis_logs")
+    assert response.status_code == 200
+    log = response.get_data(as_text=True)
+    assert "2 files to scan after applying ignore list (1 ignored)" in log
+    assert "Found 1 opengrep results" in log
+
+
+# --- removal ------------------------------------------------------------------
+
+
+def test_project_removal(client, create_project, workdir, db_context) -> None:
+    from app import db
+    from app.projects.models import Project
+
+    project_id = create_project("to-remove")
+    response = client.get(f"/projects/remove/{project_id}")
+    assert response.status_code == 302
+    with db_context():
+        assert db.session.get(Project, project_id) is None
+    assert not (workdir / "data" / "projects" / str(project_id)).exists()
