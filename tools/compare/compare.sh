@@ -30,7 +30,7 @@ ROOT=$(git rev-parse --show-toplevel) || exit 1
 
 rm -rf "$GPX_CMP_DIR" && mkdir -p "$GPX_CMP_DIR/old" "$GPX_CMP_DIR/new"
 git -C "$ROOT" archive "$REV" | tar -x -C "$GPX_CMP_DIR/old" || exit 1
-tar -C "$ROOT" --exclude=./data --exclude=./.git --exclude=./.claude --exclude='*/__pycache__' \
+tar -C "$ROOT" --exclude=./data --exclude=./.git --exclude=./.claude --exclude='*/__pycache__' --exclude=./tools/ui-check/node_modules \
     -cf - . | tar -x -C "$GPX_CMP_DIR/new"
 
 if [ $MODE = pg ]; then

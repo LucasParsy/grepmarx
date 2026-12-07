@@ -183,6 +183,11 @@ application database are never touched. Scan tests are skipped when opengrep or 
 cannot run (see `GREPMARX_OPENGREP` / `GREPMARX_APPLICATION_INSPECTOR`). In the devcontainer, everything
 is already installed and `--db postgres` uses the local server.
 
+Two tools compare a git revision with the working tree, for changes that should not alter what users
+see: `tools/compare/compare.sh [REV]` diffs the HTML of every page and download, and
+`tools/ui-check/ui-check.sh [REV]` loads the pages in headless chromium (JS errors, failed requests,
+tables, charts, side-by-side screenshots; needs chromium and Node.js, both in the devcontainer).
+
 ## Credits & Links
 
 - The web application dashboard is based on [AdminLTE Flask](https://github.com/app-generator/flask-dashboard-adminlte)

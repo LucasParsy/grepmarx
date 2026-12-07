@@ -1,0 +1,9 @@
+{
+  "name": "grepmarx-ui-check",
+  "private": true,
+  "description": "Headless chromium check of the grepmarx pages, see ui-check.sh",
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "25.18.1"
+  }
+}

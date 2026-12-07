@@ -13,7 +13,8 @@ data/projects and data/rules relative to the current directory.
     python harness.py <out_dir>
 
 Environment: DATABASE_URL (required), EAGER=0 to use a real celery worker (started by
-run_pg.sh) instead of eager tasks, GIT_TEST=1 to also clone a public git repository.
+run_pg.sh) instead of eager tasks, GIT_TEST=1 to also clone a public git repository,
+KEEP_DATA=1 to skip the final cleanup (the project stays, for tools/ui-check).
 """
 import hashlib
 import io
@@ -285,7 +286,10 @@ def cleanup():
     get("projects3", "/projects")
 
 
-for s in (first_run, pages, rules, project_and_scan, admin, ldap_login, cleanup):
+steps = [first_run, pages, rules, project_and_scan, admin, ldap_login]
+if os.environ.get("KEEP_DATA") != "1":
+    steps.append(cleanup)
+for s in steps:
     print(f"--- {s.__name__}", flush=True)
     step(s)
 

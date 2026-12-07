@@ -30,6 +30,8 @@ _templates
 
 # javascript
 package-lock.json
+!tools/ui-check/package-lock.json
+node_modules/
 .vscode/symbols.json
 .vscode/settings.json
 

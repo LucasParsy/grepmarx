@@ -15,7 +15,8 @@ Layout: `app/` holds the blueprints `base` (auth, dashboard, teams), `administra
 (users, rule repos, LDAP), `projects`, `analysis` (scans, workbench, celery task in
 `analysis/util.py`) and `rules`; `config.py`, `constants.py` (tool paths, statuses);
 `app/third-party/` holds the vendored binaries. `migrations/` (Alembic via
-Flask-Migrate), `tests/` (pytest suite), `tools/compare/` (before/after comparison),
+Flask-Migrate), `tests/` (pytest suite), `tools/compare/` (before/after comparison of the
+HTML), `tools/ui-check/` (before/after comparison in headless chromium),
 `docker/alpine/` (single-container image + devcontainer), `Dockerfile` +
 `docker-compose.yml` (multi-container deployment).
 
@@ -64,6 +65,13 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 - For changes that shouldn't alter output (upgrades, refactors):
   `tools/compare/compare.sh [--pg] [REV]` diffs every page/download between REV and the
   working tree (`--pg`: PostgreSQL + real worker + git clone). Exit 0 = identical.
+- For frontend changes (JS/CSS libraries, templates, page scripts):
+  `tools/ui-check/ui-check.sh [REV]` loads ~16 pages of REV and of the working tree in
+  headless chromium (devcontainer image: `chromium`; puppeteer-core installed on first run)
+  and reports JS errors, failed requests, DataTables/charts/fonts state, plus side-by-side
+  screenshots in `/tmp/grepmarx-ui-check/side-by-side/` (Read them to eyeball the layout).
+  Exit 0 = same behaviour (library versions aside). Errors present in both runs are known
+  bugs (ROADMAP quick fixes). New pages: `UI_PAGES=/a,/b`.
 - Clean-venv check on another Python (catches missing transitive deps): create a venv
   with `uv` in a temp dir (set `UV_PYTHON_INSTALL_DIR`/`UV_CACHE_DIR` to keep uv out of
   `~/.local`), install `requirements-pgsql.txt` + `requirements-dev.txt`, run pytest.

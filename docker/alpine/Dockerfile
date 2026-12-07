@@ -79,8 +79,10 @@ ARG USERNAME=dev
 ARG USER_UID=1000
 ARG USER_GID=1000
 
-# Claude Code on musl needs libgcc/libstdc++ and the system ripgrep
+# Claude Code on musl needs libgcc/libstdc++ and the system ripgrep.
+# chromium + font-noto: headless browser for tools/ui-check (puppeteer-core)
 RUN apk add --no-cache sudo shadow less vim htop jq ripgrep libgcc libstdc++ sqlite \
+        chromium font-noto \
     && addgroup -g "${USER_GID}" "${USERNAME}" \
     && adduser -D -s /bin/bash -u "${USER_UID}" -G "${USERNAME}" "${USERNAME}" \
     && echo "${USERNAME} ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/${USERNAME}" \
