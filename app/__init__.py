@@ -26,7 +26,9 @@ celery = Celery(__name__)
 def register_extensions(app):
     db.init_app(app)
     login_manager.init_app(app)
-    ldap_manager.app = app
+    # LDAP servers come from the database configuration, at login time (see configure_ldap)
+    app.config.setdefault("LDAP_ADD_SERVER", False)
+    ldap_manager.init_app(app)
 
 
 def register_blueprints(app):

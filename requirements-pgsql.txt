@@ -1,2 +1,5 @@
 -r requirements.txt
-psycopg2-binary
+# Pinned to psycopg2: SQLAlchemy 2.1 defaults "postgresql://" to psycopg 3, and with psycopg 3
+# PostgreSQL rejects the many string-vs-integer comparisons in the code (IDs from URLs and the
+# session). Database URLs must name the driver: postgresql+psycopg2:// (app/config.py does it).
+psycopg2-binary==2.9.13

@@ -1,2 +1,3 @@
 -r requirements.txt
-flask_mysqldb
+# MySQLdb driver, used by SQLAlchemy for mysql:// URLs (the Flask-MySQLdb wrapper is not used)
+mysqlclient==2.3.2

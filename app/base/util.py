@@ -12,9 +12,11 @@ import shutil
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
+from flask import Flask
+from ldap3 import FIRST, ServerPool, Tls
 from sqlalchemy import and_, func
 
-from app import db
+from app import db, ldap_manager
 from app.administration.models import LdapConfiguration
 from app.analysis.models import Analysis
 from app.rules.models import SupportedLanguage
@@ -143,6 +145,32 @@ def remove_dir_content(directory):
                 shutil.rmtree(file_path)
         except Exception as e:
             print("Failed to delete %s. Reason: %s" % (file_path, e))
+
+
+def configure_ldap(app: Flask, ldap_config: LdapConfiguration, tls: Tls | None = None) -> None:
+    """Load the LDAP configuration stored in the database into the LDAP manager.
+
+    flask-ldap3-login reads its settings from ``app.config`` and keeps its server pool
+    on the app. The configuration can be changed by an administrator at any time, so it
+    is reloaded on each LDAP login, and the pool is rebuilt (instead of adding a server
+    to it on every login).
+
+    Args:
+        app (Flask): application holding the LDAP manager
+        ldap_config (LdapConfiguration): LDAP configuration stored in the database
+        tls (ldap3.Tls): TLS context, if encryption is enabled
+    """
+    app.config.update(ldap_config_dict())
+    app.ldap3_login_manager_server_pool = ServerPool(
+        [], FIRST, active=1, exhaust=10  # same pool settings as LDAP3LoginManager.init_app
+    )
+    ldap_manager.add_server(
+        ldap_config.server_host,
+        ldap_config.server_port,
+        ldap_config.use_tls,
+        tls_ctx=tls,
+        app=app,
+    )
 
 
 def ldap_config_dict():

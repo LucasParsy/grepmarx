@@ -2,7 +2,6 @@
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
-from crypt import methods
 import json
 import os
 

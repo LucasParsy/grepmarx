@@ -17,8 +17,8 @@ from app.base import blueprint, util
 from app.base.forms import LoginForm, CreateUserForm, CreateTeamForm
 from app.base.models import User, Team, team_members_association
 from app.rules.models import SupportedLanguage
-from app.base.util import (init_db, last_12_months_analysis_count,
-                           ldap_config_dict, remove_dir_content, verify_pass)
+from app.base.util import (configure_ldap, init_db, last_12_months_analysis_count,
+                           remove_dir_content, verify_pass)
 from app.projects.util import get_user_projects_ids
 from app.constants import (AUTH_LDAP, AUTH_LOCAL, PROJECTS_SRC_PATH, ROLE_ADMIN,
                            ROLE_GUEST, ROLE_USER, RULES_PATH)
@@ -114,15 +114,8 @@ def login():
                 )
             else:
                 tls = None
-            # LDAP server setup
-            ldap_manager.add_server(
-                ldap_config.server_host,
-                ldap_config.server_port,
-                ldap_config.use_tls,
-                tls_ctx=tls,
-            )
-            # Init the LDAP manager with the config
-            ldap_manager.init_config(ldap_config_dict())
+            # Load the LDAP configuration (it may have changed since the last login)
+            configure_ldap(current_app, ldap_config, tls)
             # Check if the credentials are correct
             response = ldap_manager.authenticate(username, password)
             # LDAP auth failed

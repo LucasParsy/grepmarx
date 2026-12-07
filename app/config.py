@@ -9,6 +9,16 @@ import os
 from decouple import config
 
 
+def db_engine_with_driver(engine: str) -> str:
+    """Name the database driver in the SQLAlchemy URL scheme when it is left out.
+
+    SQLAlchemy 2.1 uses psycopg (version 3) for a bare ``postgresql`` scheme, but grepmarx
+    ships psycopg2: with psycopg 3, PostgreSQL rejects the string-vs-integer comparisons
+    made in many queries. ``DB_ENGINE=postgresql`` in existing configurations keeps working.
+    """
+    return "postgresql+psycopg2" if engine == "postgresql" else engine
+
+
 class Config(object):
 
     SECRET_KEY = config("SECRET_KEY")
@@ -30,7 +40,7 @@ class ProductionConfig(Config):
 
     # PostgreSQL database for Production (DATABASE_URL takes precedence if set)
     SQLALCHEMY_DATABASE_URI = config("DATABASE_URL", default=None) or "{}://{}:{}@{}:{}/{}".format(
-        config("DB_ENGINE", default="postgresql"),
+        db_engine_with_driver(config("DB_ENGINE", default="postgresql")),
         config("DB_USERNAME", default="grepmarx"),
         config("DB_PASS", default="changeme"),
         config("DB_HOST", default="localhost"),
