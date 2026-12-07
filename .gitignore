@@ -35,3 +35,8 @@ package-lock.json
 
 dump.rdb
 
+.claude
+
+# custom
+scratchpadTest/
+ROADMAP.md

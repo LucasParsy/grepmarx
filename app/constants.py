@@ -3,6 +3,8 @@
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+import os
+
 # User / authentication constants
 
 AUTH_LOCAL = True
@@ -18,8 +20,13 @@ RESULT_FOLDER = "reports"
 SCAN_LOGS_FOLDER = "logs"
 SCAN_EXPORTS_FOLDER = "reports"
 DEPSCAN = "depscan"
-APPLICATION_INSPECTOR="app/third-party/app-inspector/ApplicationInspector_linux_1.9.32/ApplicationInspector.CLI"
-OPENGREP = "app/third-party/opengrep/opengrep_manylinux_x86"
+# Tool paths can be overridden through environment variables (eg. in the Alpine image,
+# where the vendored glibc binaries cannot run)
+APPLICATION_INSPECTOR = os.environ.get(
+    "GREPMARX_APPLICATION_INSPECTOR",
+    "app/third-party/app-inspector/ApplicationInspector_linux_1.9.32/ApplicationInspector.CLI",
+)
+OPENGREP = os.environ.get("GREPMARX_OPENGREP", "app/third-party/opengrep/opengrep_manylinux_x86")
 OPENGREP_MAX_FILES = 10000
 OPENGREP_TIMEOUT = 3600 # 1 hour
 DEPSCAN_TIMEOUT = 1800 # 30 minutes
@@ -35,7 +42,7 @@ STATUS_ABORTED = 5
 PROJECTS_SRC_PATH = "data/projects/"
 EXTRACT_FOLDER_NAME = "extract"
 EXPORT_FOLDER_NAME = "exports"
-SCC = "app/third-party/scc/scc"
+SCC = os.environ.get("GREPMARX_SCC", "app/third-party/scc/scc")
 
 # Vulnerability occurence Status
 

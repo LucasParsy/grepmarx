@@ -28,8 +28,8 @@ class ProductionConfig(Config):
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_DURATION = 3600
 
-    # PostgreSQL database for Production
-    SQLALCHEMY_DATABASE_URI = "{}://{}:{}@{}:{}/{}".format(
+    # PostgreSQL database for Production (DATABASE_URL takes precedence if set)
+    SQLALCHEMY_DATABASE_URI = config("DATABASE_URL", default=None) or "{}://{}:{}@{}:{}/{}".format(
         config("DB_ENGINE", default="postgresql"),
         config("DB_USERNAME", default="grepmarx"),
         config("DB_PASS", default="changeme"),
@@ -43,7 +43,9 @@ class DebugConfig(Config):
     DEBUG = True
     # SQLITE database for Debug (this will create a file in <app> FOLDER)
     basedir = os.path.abspath(os.path.dirname(__file__))
-    SQLALCHEMY_DATABASE_URI = "sqlite:///" + os.path.join(basedir, "db.sqlite3")
+    SQLALCHEMY_DATABASE_URI = config(
+        "DATABASE_URL", default="sqlite:///" + os.path.join(basedir, "db.sqlite3")
+    )
 
 
 # Load all possible configurations

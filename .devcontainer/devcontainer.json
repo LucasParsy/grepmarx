@@ -1,0 +1,50 @@
+{
+    "name": "grepmarx (alpine)",
+    "build": {
+        "dockerfile": "../docker/alpine/Dockerfile",
+        "context": "..",
+        "target": "dev",
+        "args": {
+            "USER_UID": "1000",
+            "USER_GID": "1000"
+        }
+    },
+    "remoteUser": "dev",
+    "updateRemoteUserUID": true,
+    "workspaceFolder": "/workspaces/grepmarx",
+    "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/grepmarx,type=bind",
+    "mounts": [
+        // postgres cluster, logs, sockets: survive container rebuilds
+        "source=grepmarx-devstate,target=/var/lib/grepmarx,type=volume",
+        // Claude Code login / settings / history
+        "source=grepmarx-claude,target=/home/dev/.claude,type=volume"
+    ],
+    "containerEnv": {
+        "DEBUG": "True",
+        "DATABASE_URL": "postgresql+psycopg2:///grepmarx?host=/var/lib/grepmarx/run",
+        "CELERY_BROKER_URL": "redis://localhost:6379/0",
+        "RESULT_BACKEND": "redis://localhost:6379/0"
+    },
+    // Keep the venv in sync with the workspace's requirements (they change during upgrades)
+    "postCreateCommand": "pip install -q -r requirements-pgsql.txt",
+    "postStartCommand": "grepmarx-services services",
+    "forwardPorts": [5000],
+    "portsAttributes": {
+        "5000": { "label": "grepmarx" }
+    },
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "python.defaultInterpreterPath": "/opt/venv/bin/python",
+                "terminal.integrated.defaultProfile.linux": "bash"
+            },
+            "extensions": [
+                "ms-python.python",
+                "ms-python.debugpy",
+                "charliermarsh.ruff",
+                "samuelcolvin.jinjahtml",
+                "anthropic.claude-code"
+            ]
+        }
+    }
+}

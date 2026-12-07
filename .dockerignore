@@ -3,4 +3,7 @@ __pycache__
 *.pyc
 *.pyo
 *.pyd
-.sqlite3
+.sqlite3data
+env
+venv
+**/*.sqlite3
