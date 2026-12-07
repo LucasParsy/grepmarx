@@ -7,6 +7,7 @@ import os
 
 from flask import current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from wtforms import SelectChoice
 from app import db
 from app.base import util
 from app.constants import LANGUAGES_DEVICONS, OWASP_TOP10_LINKS, RULES_PATH
@@ -78,9 +79,9 @@ def rule_packs_list():
 
 def rule_packs_form_page(edit, rule_pack_form):
     # Dynamically adds choices for multiple selection fields
-    rule_pack_form.languages.choices = (
-        (l.id, l.name) for l in SupportedLanguage.query.all()
-    )
+    rule_pack_form.languages.choices = [
+        SelectChoice(l.id, l.name) for l in SupportedLanguage.query.all()
+    ]
     rules = Rule.query.all()
     languages_names = get_languages_names()
     # listed_languages = SupportedLanguage.query.rules
@@ -102,9 +103,9 @@ def rule_packs_form_page(edit, rule_pack_form):
 def rules_packs_create():
     rule_pack_form = RulePackForm()
     # Dynamically adds choices for multiple selection fields
-    rule_pack_form.languages.choices = list(
-        (l.id, l.name) for l in SupportedLanguage.query.all()
-    )
+    rule_pack_form.languages.choices = [
+        SelectChoice(l.id, l.name) for l in SupportedLanguage.query.all()
+    ]
     # POST / Form submitted
     if "save-rule-pack" in request.form:
         # Form is valid
@@ -157,9 +158,9 @@ def rules_packs_edit(rule_pack_id):
     if "save-rule-pack" in request.form:
         rule_pack_form = RulePackForm()
         # Dynamically adds choices for multiple selection fields
-        rule_pack_form.languages.choices = list(
-            (l.id, l.name) for l in SupportedLanguage.query.all()
-        )
+        rule_pack_form.languages.choices = [
+            SelectChoice(l.id, l.name) for l in SupportedLanguage.query.all()
+        ]
         # Form is valid
         if rule_pack_form.validate_on_submit():
             # Perform additional custom validation
@@ -198,9 +199,9 @@ def rules_packs_edit(rule_pack_id):
         # Load form from the given rule pack
         rule_pack_form = RulePackForm(obj=edit_rule_pack)
         # Dynamically adds choices for multiple selection fields
-        rule_pack_form.languages.choices = (
-            (l.id, l.name) for l in SupportedLanguage.query.all()
-        )
+        rule_pack_form.languages.choices = [
+            SelectChoice(l.id, l.name) for l in SupportedLanguage.query.all()
+        ]
         # Manually handle languages and rules fields
         rule_pack_form.languages.data = list()
         for c_lang in edit_rule_pack.languages:

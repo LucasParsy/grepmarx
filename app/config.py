@@ -26,6 +26,8 @@ class Config(object):
     # Celery
     broker_url = config("CELERY_BROKER_URL", default="redis://localhost:6379/0")
     result_backend = config("RESULT_BACKEND", default="redis://localhost:6379/0")
+    # Scans go to the "scans" queue, consumed by the worker started with `-Q scans`
+    task_routes = {"grepmarx-scan": {"queue": "scans"}}
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 

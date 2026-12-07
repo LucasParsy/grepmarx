@@ -21,6 +21,7 @@ from flask import (
 from flask_login import current_user, login_required
 from pygments.lexers import guess_lexer_for_filename
 from pygments.util import ClassNotFound
+from wtforms import SelectChoice
 
 import io
 import csv
@@ -73,17 +74,15 @@ def scans_new(project_id, scan_form=None):
     if scan_form is None:
         scan_form = ScanForm(project_id=project.id)
     # Dynamically adds choices for multiple selection fields
-    scan_form.rule_packs.choices = ((rp.id, rp.name) for rp in RulePack.query.all())
+    scan_form.rule_packs.choices = [SelectChoice(rp.id, rp.name) for rp in RulePack.query.all()]
     # Rule packs preselection depending on the project's detected languages
     scan_form.scans.choices = [
-        ("SAST" , "SAST"),
-        ("SCA" , "SCA"),
-        ("Appinspector" , "Appinspector")
+        SelectChoice("SAST"),
+        SelectChoice("SCA"),
+        SelectChoice("Appinspector"),
     ]
     scan_form.scans.data = ["SAST", "SCA", "Appinspector"]
-    scan_form.exports.choices = [
-        ("SARIF", "SARIF"),
-        ]
+    scan_form.exports.choices = [SelectChoice("SARIF")]
     scan_form.exports.data = []
     project_languages = [
         llc.language for llc in project.project_lines_count.language_lines_counts
@@ -117,16 +116,13 @@ def scans_launch():
     if not has_access(current_user, project):
         return render_template("403.html"), 403
     # Dynamically adds choices for multiple selection fields
-    scan_form.rule_packs.choices = list((rp.id, rp.name) for rp in RulePack.query.all())
+    scan_form.rule_packs.choices = [SelectChoice(rp.id, rp.name) for rp in RulePack.query.all()]
     scan_form.scans.choices = [
-        ("SAST" , "SAST"),
-        ("SCA" , "SCA"),
-        ("Appinspector" , "Appinspector")
+        SelectChoice("SAST"),
+        SelectChoice("SCA"),
+        SelectChoice("Appinspector"),
     ]
-    scan_form.exports.choices = [
-        ("SARIF", "SARIF"),
-        ("TEXT", "TEXT"),
-        ]
+    scan_form.exports.choices = [SelectChoice("SARIF"), SelectChoice("TEXT")]
     # Form is valid
     if scan_form.validate_on_submit():
         # Need at least one rule pack
@@ -348,7 +344,7 @@ def analysis_dependencies(analysis_id):
 
     choices = []
     for key in keys:
-        choices.append((key, key))
+        choices.append(SelectChoice(key))
 
     form = MarkdownDependenciesForm(request.form, analysis_id=analysis_id)
     form.dependency_column.choices = choices
@@ -486,7 +482,7 @@ def analysis_dependencies_export_md(analysis_id):
 
     choices = []
     for key in keys:
-        choices.append((key, key))
+        choices.append(SelectChoice(key))
 
     form = MarkdownDependenciesForm(request.form, analysis_id=analysis_id)
     export_mode = request.form.get("export_mode")

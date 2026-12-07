@@ -121,7 +121,7 @@
 
                             <label class="form-label">Select rule packs</label>
                             <div class="row">
-                                {% for rp_id, rp_label in form.rule_packs.choices %}
+                                {% for choice in form.rule_packs.choices %}{% set rp_id, rp_label = choice.value, choice.label %}
                                     <div class="col-md-3 mb-3">
                                         <div class="custom-control custom-switch">
                                             <input type="checkbox" class="custom-control-input" id="rp{{ rp_id }}" name="rule_packs" value="{{ rp_id }}"
@@ -136,7 +136,7 @@
                             </div>
                             <label class="form-label">Select scans modes</label>
                             <div class="row">
-                                {% for scan_id, scan_label in form.scans.choices %}
+                                {% for choice in form.scans.choices %}{% set scan_id, scan_label = choice.value, choice.label %}
                                     <div class="col-md-3 mb-3">
                                         <div class="custom-control custom-switch">
                                             <input type="checkbox" class="custom-control-input" id="{{ scan_id }}" name="scans" value="{{ scan_id }}" {% if scan_id in form.scans.data %}checked{% endif %}>
@@ -149,7 +149,7 @@
                             </div>
                              <label class="form-label">Select export modes (SAST)</label>
                             <div class="row">
-                                {% for export_id, export_label in form.exports.choices %}
+                                {% for choice in form.exports.choices %}{% set export_id, export_label = choice.value, choice.label %}
                                     <div class="col-md-3 mb-3">
                                         <div class="custom-control custom-switch">
                                             <input type="checkbox" class="custom-control-input" id="{{ export_id }}" name="exports" value="{{ export_id }}" {% if export_id in form.exports.data %}checked{% endif %}>

@@ -22,6 +22,7 @@ from flask import (
 )
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
+from wtforms import SelectChoice
 
 from app import db
 from app.constants import (
@@ -64,11 +65,11 @@ def projects_list():
 
     if admin:
         for team in teams:
-            team_list.append((team.name, team.name))
+            team_list.append(SelectChoice(team.name, team.name))
     else:
         for team in teams:
             if current_user.username == team.creator or team.name == "Global":
-                team_list.append((team.name, team.name))
+                team_list.append(SelectChoice(team.name, team.name))
 
     project_form.team.choices = team_list
     project_form.team.data = "Global"
@@ -168,7 +169,7 @@ def projects_create():
     team_list = []
 
     for team in teams:
-        team_list.append((team.name, team.name))
+        team_list.append(SelectChoice(team.name, team.name))
 
     project_form.team.choices = team_list
     # Form is valid

@@ -221,7 +221,7 @@
                 <div class="form-group">
                     <div class="select2-gray">
                         <select name="{{ form.dependency_column.name }}" class="select2" multiple="multiple" style="width: 100%;">
-                            {% for val, id in form.dependency_column.choices %}
+                            {% for choice in form.dependency_column.choices %}{% set val, id = choice.value, choice.label %}
                                 <option value="{{ id }}" {%if val in form.dependency_column.data %} selected {% endif %}>{{ val }}</option>
                             {% endfor %} 
                         </select>

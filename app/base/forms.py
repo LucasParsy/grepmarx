@@ -4,7 +4,8 @@ Copyright (c) 2019 - present AppSeed.us
 """
 
 from flask_wtf import FlaskForm
-from wtforms import PasswordField, HiddenField, SelectField, StringField, SelectMultipleField, widgets
+from wtforms import (HiddenField, PasswordField, SelectChoice, SelectField, SelectMultipleField,
+                     StringField, widgets)
 from wtforms.validators import DataRequired, Email, Regexp
 from app.base.models import User
 from app.projects.models import Project
@@ -92,5 +93,7 @@ class CreateTeamForm(FlaskForm):
     def __init__(self, *args, **kwargs):
         super(CreateTeamForm, self).__init__(*args, **kwargs)
         # Take all database users and put them in members
-        self.members.choices = [(user.id, user.username) for user in User.query.all()]
-        self.projects.choices = [(project.id, project.name) for project in Project.query.all()]
+        self.members.choices = [SelectChoice(user.id, user.username) for user in User.query.all()]
+        self.projects.choices = [
+            SelectChoice(project.id, project.name) for project in Project.query.all()
+        ]

@@ -7,6 +7,7 @@ from flask_wtf import FlaskForm
 from wtforms import (BooleanField, HiddenField, IntegerField, PasswordField,
                      SelectField, StringField)
 from wtforms.fields.simple import TextAreaField
+from wtforms import SelectChoice
 from wtforms.validators import DataRequired, Optional, Email, Regexp
 
 
@@ -28,7 +29,7 @@ class UserForm(FlaskForm):
     email = StringField("Email", id="user-email", validators=[DataRequired(), Email()])
     password = PasswordField("Password", id="user-password")
     password_confirm = PasswordField("Confirm password", id="user-confirm-password")
-    roles = [(int(0), "user"), (int(1), "admin")]
+    roles = [SelectChoice(0, "user"), SelectChoice(1, "admin")]
     role = SelectField(choices=roles, validators=[DataRequired()])
 
 

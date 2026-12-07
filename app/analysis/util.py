@@ -70,7 +70,7 @@ from collections import defaultdict
 ##
 
 
-@celery.task(name="grepmarx-scan", bind=True, queue='scans')
+@celery.task(name="grepmarx-scan", bind=True)
 def async_scan(self, analysis_id, scans, exports):
     """Launch a new code scan on the project corresponding to the given analysis ID, asynchronously through celery.
 

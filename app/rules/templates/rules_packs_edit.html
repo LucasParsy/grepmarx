@@ -99,7 +99,7 @@
                                 </label>
                                 <div class="form-group">
                                     <div class="row">
-                                        {% for lang_id, lang_label in form.languages.choices %}
+                                        {% for choice in form.languages.choices %}{% set lang_id, lang_label = choice.value, choice.label %}
                                         <div class="col-md-3 mb-3">
                                             <div class="custom-control custom-switch">
                                                 <input type="checkbox" class="custom-control-input"

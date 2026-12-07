@@ -305,7 +305,7 @@
                         <div class="form-group mb-4">
                             <label for="source-archive">Assigned Team</label>
                             <select name="{{form.team.name}}" class="form-control select2 select2-hiden-accessible">
-                                {% for label, value in form.team.choices %}
+                                {% for choice in form.team.choices %}{% set label, value = choice.value, choice.label %}
                                     <option value="{{ value }}" {% if label in form.team.data %} selected {% endif %}> {{label}} </option>
                                 {% endfor %}
                             </select>
