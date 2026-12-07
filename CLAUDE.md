@@ -57,7 +57,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 - The suite (`tests/`) drives the real app through the Flask test client, including a
   real opengrep + AppInspector scan (eager celery). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 48 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
+- Expected today: 49 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
   commit the rule: remove the `xfail` with the fix).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -84,6 +84,12 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   is needed (kombu's redis transport imports `packaging`).
 - WTForms 3.3: choices are `SelectChoice` objects; templates read
   `choice.value` / `choice.label` (tuple unpacking breaks).
+- Frontend libraries are vendored (no npm build) in `app/base/static/assets/plugins/`:
+  AdminLTE 3.2 / Bootstrap 4.6 (so jQuery stays on 3.x), DataTables 2
+  (`dataTables.min.js`, `layout` instead of `dom`) + Responsive 3, Chart.js 4
+  (`chart.umd.min.js`), Select2, Font Awesome 6, devicon. To upgrade,
+  `npm pack` the package in a temp dir and copy the dist files.
+  `test_template_assets_are_served` checks every asset path in the templates.
 - LDAP (flask-ldap3-login 1.x): settings live in `app.config`; `base/util.py`
   `configure_ldap()` reloads them from the database at each LDAP login.
 - Migrations: fresh installs use `db.create_all()` + `flask db stamp head`
