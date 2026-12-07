@@ -16,6 +16,7 @@ from app.administration.forms import UserForm
 from app.base import blueprint, util
 from app.base.forms import LoginForm, CreateUserForm, CreateTeamForm
 from app.base.models import User, Team, team_members_association
+from app.rules.models import SupportedLanguage
 from app.base.util import (init_db, last_12_months_analysis_count,
                            ldap_config_dict, remove_dir_content, verify_pass)
 from app.projects.util import get_user_projects_ids
@@ -42,7 +43,7 @@ def route_default():
         global_team.members = db.session.query(User).all()
         db.session.add(global_team)
         db.session.commit()
-    if db.session.query(User).count() == 0:
+    if db.session.query(SupportedLanguage).count() == 0:
         init_db()
         # Also remove projects and rules repo in data/ (if any)
         if path.exists(PROJECTS_SRC_PATH):
@@ -50,6 +51,7 @@ def route_default():
         if path.exists(RULES_PATH):
             remove_dir_content(RULES_PATH)
         #return to welcome page to create an account
+    if db.session.query(User).count() == 0:
         return redirect(url_for("base_blueprint.welcome"))
     return redirect(url_for("base_blueprint.login"))
 
