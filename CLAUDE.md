@@ -56,9 +56,10 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 ```
 
 - The suite (`tests/`) drives the real app through the Flask test client, including a
-  real opengrep + AppInspector scan (eager celery). It runs in a temporary cwd holding
+  real opengrep + AppInspector scan (eager celery) and a real depscan scan
+  (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 51 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
+- Expected today: 63 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
   commit the rule: remove the `xfail` with the fix).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -87,9 +88,19 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   the string-vs-integer ID comparisons all over the code. `config.py` maps
   `DB_ENGINE=postgresql`; a raw `DATABASE_URL` must include the driver.
 - Pinned on purpose: `chardet==5.2.0` (chardet 7 misdetects Latin-1 / Windows-1252 files
-  in the code view), `owasp-depscan==5.5.0` (6.x drops `--sync` and changes the report
-  format; the next planned upgrade, with cdxgen and a current Node LTS). `celery[redis]`
-  is needed (kombu's redis transport imports `packaging`).
+  in the code view). `celery[redis]` is needed (kombu's redis transport imports
+  `packaging`).
+- depscan 6 / cdxgen 12 (`sca_scan()`): cdxgen runs with `--no-install-deps` (an install
+  runs code from the upload: pip builds sdists with setup.py; sandboxed installs are a
+  ROADMAP item), and depscan gets an environment without `VIRTUAL_ENV`/`CONDA_PREFIX`,
+  otherwise cdxgen reports grepmarx's own venv packages as the project's. Pass cdxgen
+  options as `--cdxgen-args=--opt` (argparse rejects a separate value starting with
+  `--`). The vdb (`--vdb-scope app`, ~4.6 GB) lives in `VDB_HOME`: default `data/vdb`,
+  `/var/lib/grepmarx/vdb` in the devcontainer; depscan re-downloads it when older than
+  `VDB_AGE_HOURS` (48 h). VDR format: `description` is a title (full markdown in
+  `detail`), the affected version is a range (version from the purl), insights are joined
+  by a literal `\n`, component properties (`SrcFile`) are only in the SBOM
+  (`sbom-<type>.cdx.json`, merged by `merge_sbom_properties()`).
 - WTForms 3.3: choices are `SelectChoice` objects; templates read
   `choice.value` / `choice.label` (tuple unpacking breaks).
 - Frontend libraries are vendored (no npm build) in `app/base/static/assets/plugins/`, only

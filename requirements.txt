@@ -12,7 +12,7 @@ gunicorn==27.0.1
 is_safe_url==1.0
 jinja2==3.1.6
 openpyxl==3.1.5
-owasp-depscan==5.5.0
+owasp-depscan==6.3.2
 pygments==2.21.0
 python-decouple==3.8
 pyyaml==6.0.4

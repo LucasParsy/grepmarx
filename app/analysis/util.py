@@ -16,12 +16,14 @@ from shutil import copyfile, rmtree
 import subprocess
 import traceback
 import redis
+from packageurl import PackageURL
 
 from flask import current_app, make_response
 
 
 from app import celery, db
 from app.analysis.models import (
+    Analysis,
     Analysis,
     AppInspector,
     DataflowPosition,
@@ -37,6 +39,7 @@ from app.constants import (
     APPLICATION_INSPECTOR,
     APPLICATION_INSPECTOR_TIMEOUT,
     DEPSCAN,
+    DEPSCAN_DEFAULT_VDB_HOME,
     DEPSCAN_TIMEOUT,
     RESULT_FOLDER,
     EXTRACT_FOLDER_NAME,
@@ -522,15 +525,15 @@ def vulnerabilities_sorted_by_severity(analysis):
 ##
 
 
-def sca_scan(analysis):
-    """Launch a depscan scan. SBOM (Software Bill Of Material) will firstly be generated
-    using `cdxgen'. The resulting BOM file will then be analyzed with depscan.
+def sca_scan(analysis: Analysis) -> list[dict]:
+    """Launch a depscan scan. SBOM (Software Bill OfMaterials) generated with cdxgen.
+    `--no-install-deps` option for now (no transitive dependencies but no arbitrary code execution)
 
     Args:
         analysis (Analysis): corresponding analysis
 
     Returns:
-        [dict]: depscan results (CycloneDX BOM+VEX)
+        list[dict]: one VDR (CycloneDX 1.6 JSON)
     """
     current_app.logger.info("[Analysis %i] Starting SCA scan (depscan)", analysis.id)
     source_path = os.path.join(
@@ -547,43 +550,87 @@ def sca_scan(analysis):
     )
     # Clean previous depscan results
     delete_sca_files(output_folder)
-    # Launch depscan analysis
-    current_app.logger.info("[Analysis %i] Depscan execution", analysis.id)
+    env = depscan_environment()
+    current_app.logger.info(
+        "[Analysis %i] Depscan execution (vdb: %s)", analysis.id, env["VDB_HOME"]
+    )
     try:
-        result = subprocess.run(
+        process = subprocess.run(
             cwd=source_path,
             timeout=DEPSCAN_TIMEOUT,
             capture_output=True,
             text=True,
+            env=env,
             args=[
                 DEPSCAN,
                 "--no-banner",
                 "--no-vuln-table",
-                "--sync",
+                "--vdb-scope",
+                "app",
+                # "=" form: argparse refuses a separate value starting with "--"
+                "--cdxgen-args=--no-install-deps",
                 "--src",
                 source_path,
                 "--reports-dir",
                 output_folder,
             ],
-        ).stdout
-        current_app.logger.info(result)
+        )
+        if process.returncode != 0:
+            current_app.logger.error(
+                "[Analysis %i] Depscan exited with code %i:\n%s\n%s",
+                analysis.id,
+                process.returncode,
+                process.stdout,
+                process.stderr,
+            )
+        else:
+            current_app.logger.info(process.stdout)
     # Other exceptions will be catched in async_scan()
     except subprocess.TimeoutExpired:
         current_app.logger.warning(
             "Depscan scan was cancelled because exceeding defined timeout (%i seconds)",
             DEPSCAN_TIMEOUT,
         )
-    # Return depscan JSON result as list of dicts
+    # Return depscan JSON results as a list of dicts
     result = list()
-    vex_files = glob(pathname=os.path.join(output_folder, "*.vdr.json"))
-    for file in vex_files:
-        with open(file) as f:
-            result.append(json.load(f))
+    for vdr_file in sorted(glob(pathname=os.path.join(output_folder, "*.vdr.json"))):
+        with open(vdr_file) as f:
+            vdr = json.load(f)
+        sbom_file = vdr_file[: -len(".vdr.json")] + ".cdx.json"
+        if os.path.isfile(sbom_file):
+            with open(sbom_file) as f:
+                merge_sbom_properties(vdr, json.load(f))
+        result.append(vdr)
     current_app.logger.info("[Analysis %i] SCA scan (depscan) finished", analysis.id)
     return result
 
 
-def delete_sca_files(folder):
+def depscan_environment() -> dict[str, str]:
+    """remove VIRTUAL_ENV, CONDA_PREFIX, so cdxgen does not read grepmarx venv
+    set VDB_HOME for vuln db path"""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("VIRTUAL_ENV", "CONDA_PREFIX")
+    }
+    env.setdefault("VDB_HOME", os.path.join(os.getcwd(), DEPSCAN_DEFAULT_VDB_HOME))
+    return env
+
+
+def merge_sbom_properties(vdr: dict, sbom: dict) -> None:
+    """Copy the component properties of an SBOM into the matching (same bom-ref)
+    components of its VDR"""
+    properties = {
+        c["bom-ref"]: c["properties"]
+        for c in sbom.get("components", [])
+        if "bom-ref" in c and "properties" in c
+    }
+    for component in vdr.get("components", []):
+        if "properties" not in component and component.get("bom-ref") in properties:
+            component["properties"] = properties[component["bom-ref"]]
+
+
+def delete_sca_files(folder: str) -> None:
     for filename in os.listdir(folder):
         if "depscan" in filename or "sbom" in filename:
             file_path = os.path.join(folder, filename)
@@ -594,12 +641,31 @@ def delete_sca_files(folder):
                     current_app.logger.error("Failed to delete %s: %s" % (file_path, e))
 
 
-def load_sca_scan_results(analysis, dict_sca_results):
+def parse_insights(value: str) -> dict[str, bool]:
+    """Map the ``depscan:insights`` property of a depscan VDR to the insight columns of
+    VulnerableDependency (keys of INSIGHTS_MAPPING). depscan 6 parsing.
+
+    """
+    labels = {label: key for key, label in INSIGHTS_MAPPING.items()}
+    insights = dict.fromkeys(INSIGHTS_MAPPING, False)
+    for insight in re.split(r"\\n|\n", value):
+        insight = insight.strip()
+        if insight.startswith("Endpoint-"):
+            insight = insight.removeprefix("Endpoint-")
+            insight = insight[:1].upper() + insight[1:]
+        if re.fullmatch(r"Used in \d+ locations?", insight):
+            insight = INSIGHTS_MAPPING["direct_usage"]
+        if insight in labels:
+            insights[labels[insight]] = True
+    return insights
+
+
+def load_sca_scan_results(analysis: Analysis, dict_sca_results: list[dict]) -> None:
     """Populate an Analysis object with the result of an SCA (depscan) scan.
 
     Args:
         analysis (Analysis): corresponding analysis
-        dict_sca_results (dict): depscan results (CycloneDX BOM+VEX)
+        dict_sca_results (list[dict]): depscan VDRs (CycloneDX 1.6 JSON)
     """
     vuln_deps = list()
     current_app.logger.info(
@@ -608,87 +674,92 @@ def load_sca_scan_results(analysis, dict_sca_results):
     # Prepare regex pattern to remove absolute path from filenames
     pattern = f".*/{PROJECTS_SRC_PATH}{analysis.project.id}/{EXTRACT_FOLDER_NAME}/"
     for sca_results in dict_sca_results:
+        vulnerabilities = sca_results.get("vulnerabilities", [])
         current_app.logger.info(
-            "[Analysis %i] Found %i depscan results",
-            analysis.id,
-            len(sca_results["vulnerabilities"]),
+            "[Analysis %i] Found %i depscan results", analysis.id, len(vulnerabilities)
         )
-        for c_vuln in sca_results["vulnerabilities"]:
-            # Identify affected dependency
-            bom_ref = c_vuln["bom-ref"]
-            pkg_type = bom_ref.split("/")[1].split(":")[1]
-            pkg_ref = bom_ref.split(":")[1].split("@")[0].replace(pkg_type + "/", "")
-            pkg_name = bom_ref.split(":")[1].split("@")[0].split("/")[-1]
+        components = {
+            c["bom-ref"]: c for c in sca_results.get("components", []) if "bom-ref" in c
+        }
+        for c_vuln in vulnerabilities:
+            # Identify the affected dependency from its package URL
+            # (eg. pkg:npm/%40babel/core@7.0.0 -> type npm, ref @babel/core, name core)
+            affects = c_vuln.get("affects") or [{}]
+            purl_str = affects[0].get("ref") or c_vuln["bom-ref"].split("/", 1)[-1]
+            try:
+                purl = PackageURL.from_string(purl_str)
+                pkg_type = purl.type
+                pkg_name = purl.name
+                pkg_ref = f"{purl.namespace}/{purl.name}" if purl.namespace else purl.name
+                purl_version = purl.version or ""
+            except ValueError:
+                current_app.logger.warning(
+                    "[Analysis %i] Invalid package URL in depscan results: %s",
+                    analysis.id,
+                    purl_str,
+                )
+                pkg_type = pkg_ref = pkg_name = purl_str
+                purl_version = ""
             # Get the source URL
             source = "N/A"
-            if "source" in c_vuln and "url" in c_vuln["source"]:
+            if "url" in c_vuln.get("source", {}):
                 source = c_vuln["source"]["url"]
             elif "url" in c_vuln:
                 source = c_vuln["url"]
             # Retrieve ratings information
             severity = cvss_score = cvss_version = "N/A"
-            if "ratings" in c_vuln and len(c_vuln["ratings"]) > 0:
-                if "severity" in c_vuln["ratings"][0]:
-                    severity = c_vuln["ratings"][0]["severity"]
-                if "score" in c_vuln["ratings"][0]:
-                    cvss_score = c_vuln["ratings"][0]["score"]
-                if "method" in c_vuln["ratings"][0]:
-                    cvss_version = c_vuln["ratings"][0]["method"]
-            # Search for affected and fixed versions
-            version = ""
+            if c_vuln.get("ratings"):
+                rating = c_vuln["ratings"][0]
+                severity = rating.get("severity", severity)
+                cvss_score = rating.get("score", cvss_score)
+                cvss_version = rating.get("method", cvss_version)
+            # Affected version: the one in the package URL (depscan 6 gives a version
+            # range in the "affected" entry), fixed version: the "unaffected" entry
+            version = purl_version
             fix_version = ""
-            for v in c_vuln["affects"][0]["versions"]:
-                if v["status"] == "affected" and v["version"] is not None:
+            for v in affects[0].get("versions", []):
+                if v.get("status") == "affected" and not version and v.get("version"):
                     version = v["version"]
-                elif v["status"] == "unaffected":
+                elif v.get("status") == "unaffected" and v.get("version"):
                     fix_version = v["version"]
-            # Search for insights
-            insights = {}
-            for v in c_vuln["properties"]:
-                prioritized = False
-                if v["name"] == "depscan:prioritized" and v["value"] == "true":
+            # Priority and insights
+            prioritized = False
+            insights = dict.fromkeys(INSIGHTS_MAPPING, False)
+            for v in c_vuln.get("properties", []):
+                if v.get("name") == "depscan:prioritized" and v.get("value") == "true":
                     prioritized = True
-                elif v["name"] == "depscan:insights":
-                    for key, value in INSIGHTS_MAPPING.items():
-                        insights[key] = True if value in v["value"] else False
+                elif v.get("name") == "depscan:insights":
+                    insights = parse_insights(v.get("value", ""))
             # Register CWEs if any
-            cwes = ""
-            if "cwes" in c_vuln and len(c_vuln["cwes"]) > 0:
-                cwes = ",".join(str(c) for c in c_vuln["cwes"])
+            cwes = ",".join(str(c) for c in c_vuln.get("cwes", []))
             # Get advisories
-            advisories = list()
-            if "advisories" in c_vuln:
-                for adv in c_vuln["advisories"]:
-                    advisories.append(
-                        VulnerableDependencyReference(
-                            title=adv["title"], url=adv["url"]
-                        )
-                    )
-            # Gets dependency tree
+            advisories = [
+                VulnerableDependencyReference(title=adv.get("title"), url=adv.get("url"))
+                for adv in c_vuln.get("advisories", [])
+                if adv.get("url")
+            ]
+            # Gets dependency tree (package URLs, kept as name@version)
             dep_str = None
-            if (
-                "analysis" in c_vuln
-                and "detail" in c_vuln["analysis"]
-                and "Dependency Tree: " in c_vuln["analysis"]["detail"]
-            ):
-                dep_lst = json.loads(
-                    c_vuln["analysis"]["detail"].replace("Dependency Tree: ", "")
-                )
-                dep_str = ",".join([dep.split("/")[-1] for dep in dep_lst])
-            # Gets the dependency's sources from the components dict
+            detail = c_vuln.get("analysis", {}).get("detail", "")
+            if detail.startswith("Dependency Tree: "):
+                try:
+                    dep_lst = json.loads(detail.removeprefix("Dependency Tree: "))
+                    dep_str = ",".join(dep.split("/")[-1] for dep in dep_lst)
+                except ValueError:
+                    pass
+            # Gets the dependency's sources from the components (properties merged
+            # from the SBOM by sca_scan())
             comp_src = ""
-            for c_comp in sca_results["components"]:
-                if c_comp["bom-ref"] == c_vuln["affects"][0]["ref"]:
-                    if "properties" in c_comp:
-                        for c_comp_property in c_comp["properties"]:
-                            if c_comp_property["name"] == "SrcFile":
-                                new_src = re.sub(pattern, "", c_comp_property["value"])
-                                comp_src = f"{comp_src}{new_src},"
-                    break
+            for c_comp_property in components.get(affects[0].get("ref"), {}).get(
+                "properties", []
+            ):
+                if c_comp_property.get("name") == "SrcFile":
+                    new_src = re.sub(pattern, "", c_comp_property["value"])
+                    comp_src = f"{comp_src}{new_src},"
             # Populate VulnerableDependency object
             vuln_dep = VulnerableDependency(
                 common_id=c_vuln["id"],
-                bom_ref=bom_ref,
+                bom_ref=c_vuln["bom-ref"],
                 pkg_type=pkg_type,
                 pkg_ref=pkg_ref,
                 pkg_name=pkg_name,
@@ -698,19 +769,20 @@ def load_sca_scan_results(analysis, dict_sca_results):
                 cvss_score=cvss_score,
                 cvss_version=cvss_version,
                 cwes=cwes,
-                description=c_vuln["description"],
-                recommendation=c_vuln["recommendation"],
+                description=c_vuln.get("detail") or c_vuln.get("description", ""),
+                recommendation=c_vuln.get("recommendation", ""),
                 version=version,
                 fix_version=fix_version,
                 prioritized=prioritized,
                 source_files=comp_src,
             )
+            vuln_dep.advisories = advisories
             # Add insights
             for key, value in insights.items():
                 setattr(vuln_dep, key, value)
             vuln_deps.append(vuln_dep)
-            # Add VulnerableDependency into the analysis
-            analysis.vulnerable_dependencies = vuln_deps
+    # Add the VulnerableDependency objects into the analysis
+    analysis.vulnerable_dependencies = vuln_deps
 
 
 def md2html(string):

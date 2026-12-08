@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -r requirements-pgsql.txt
 
 # Dependency scan (cdxgen / depscan) requirements
 RUN apt-get update && apt-get install -y npm openjdk-21-jdk maven gradle golang composer && apt-get clean
-RUN npm install -g @cyclonedx/cdxgen@11.1.4
+RUN npm install -g @cyclonedx/cdxgen@12.9.3
 
 # Application Inspector dependencies (dotnet runtime)
 RUN apt-get install wget

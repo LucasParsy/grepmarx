@@ -125,13 +125,30 @@ $ # pip install -r requirements-pgsql.txt
 
 ```bash
 # Dependency scan requirements (cdxgen)
-$ sudo apt install -y npm openjdk-17-jdk maven gradle golang composer
-$ sudo npm install -g @cyclonedx/cdxgen
+$ sudo apt install -y npm openjdk-21-jdk maven gradle golang composer
+$ sudo npm install -g @cyclonedx/cdxgen@12.9.3
 # Application Inspector dependencies
 $ sudo apt install -y dotnet-runtime-8.0
 ```
 
-Make sure nodejs version is >= 20.X, otherwise cdxgen will fail.
+Make sure nodejs version is between 20.X and 26.X, otherwise cdxgen will fail.
+
+> Download the vulnerability database used by the dependency scan (SCA)
+
+depscan stores its vulnerability database in `VDB_HOME` (default for grepmarx: `data/vdb`, relative to
+the directory the application runs from; the Docker images keep it in their data volume). The "app"
+scope used by grepmarx (application packages, no OS packages) is a ~3 GB download, ~4.6 GB on disk.
+Without a database, the first SCA scan downloads it, which can take a while; it is downloaded again
+when older than `VDB_AGE_HOURS` (default 48 hours). To download it beforehand (or from a cron job, to
+keep scans from waiting on a refresh):
+
+```bash
+$ VDB_HOME=data/vdb depscan-vdb download --scope app
+```
+
+SCA scans list the dependencies declared in manifests and lock files without installing them: an
+install would run code from the scanned sources (Python packages built from source run their
+`setup.py`). Commit lock files (`package-lock.json`, `poetry.lock`...) to get transitive dependencies.
 
 > A Redis server is required to queue security scans. Install the `redis` package with your favorite distro package manager, then:
 
@@ -169,7 +186,9 @@ $ flask run --host=0.0.0.0 --port=5000
 ## Tests
 
 The test suite drives the application end to end through Flask's test client: first run, login, rules,
-a real opengrep + ApplicationInspector scan of a small sample project, exports and administration.
+a real opengrep + ApplicationInspector scan of a small sample project, exports and administration. The
+real dependency scan (depscan) test needs an already downloaded vulnerability database (`VDB_HOME`, or
+`/var/lib/grepmarx/vdb` in the devcontainer) and is skipped otherwise.
 
 ```bash
 $ pip install -r requirements-dev.txt

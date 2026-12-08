@@ -30,6 +30,8 @@ OPENGREP = os.environ.get("GREPMARX_OPENGREP", "app/third-party/opengrep/opengre
 OPENGREP_MAX_FILES = 10000
 OPENGREP_TIMEOUT = 3600 # 1 hour
 DEPSCAN_TIMEOUT = 1800 # 30 minutes
+# depscan vulnerability database location when VDB_HOME is not set
+DEPSCAN_DEFAULT_VDB_HOME = "data/vdb"
 APPLICATION_INSPECTOR_TIMEOUT=900 # 15 minutes
 
 # Project constants

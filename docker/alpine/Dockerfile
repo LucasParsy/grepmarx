@@ -19,7 +19,7 @@ ARG OPENGREP_VERSION=v2.1.0
 # sha256 of the release assets (no checksum file is published; signatures are .sig/.cert for cosign)
 ARG OPENGREP_SHA256_AMD64=d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974
 ARG OPENGREP_SHA256_ARM64=3abfc87d66f208efd143a1b408d489af934cea7d9968ab1f37dca001f9886092
-ARG CDXGEN_VERSION=11.1.4
+ARG CDXGEN_VERSION=12.9.3
 
 # System packages:
 # - services: redis, postgresql, supervisor
@@ -91,8 +91,13 @@ RUN apk add --no-cache sudo shadow less vim htop jq ripgrep libgcc libstdc++ sql
     && mkdir -p "/home/${USERNAME}/.claude" /var/lib/grepmarx \
     && chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.claude" /var/lib/grepmarx
 
+# VDB_HOME: depscan's vulnerability database (~4.6 GB) in the state volume, so it
+# survives container rebuilds. 
+# VDB_AGE_HOURS to not download new DB every 2 days by default.
 ENV USE_BUILTIN_RIPGREP=0 \
-    GREPMARX_STATE_DIR=/var/lib/grepmarx
+    GREPMARX_STATE_DIR=/var/lib/grepmarx \
+    VDB_AGE_HOURS="1000000" \
+    VDB_HOME=/var/lib/grepmarx/vdb
 
 USER ${USERNAME}
 
