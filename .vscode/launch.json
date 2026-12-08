@@ -11,7 +11,11 @@
             "module": "flask",
             "justMyCode": false,
             "env": {
-                "FLASK_APP": "run.py"
+                "FLASK_APP": "run.py",
+                // debugpy's sys.monitoring tracer (default on Python 3.12+) crashes on
+                // Python 3.15 when an exception leaves a generator expression (e.g. WTForms
+                // coerce in /teams_setting): use the settrace tracer instead
+                "PYDEVD_USE_SYS_MONITORING": "0"
             },
             "args": [
                 "run",
@@ -26,6 +30,9 @@
             "module": "celery",
             "console": "integratedTerminal",
             "justMyCode": false,
+            "env": {
+                "PYDEVD_USE_SYS_MONITORING": "0"  // see "Python : Flask"
+            },
             "args": [
                 "-A",
                 "app.celery_worker.celery",
