@@ -25,13 +25,13 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
 - Commit directly on `main`, only when asked; never push unless asked.
 - Write detailed commit messages and docstrings; the maintainer trims them by hand.
 - Type-annotate new or rewritten functions (at least signatures). Code must run on
-  Python 3.12 (devcontainer) and 3.13 (main Dockerfile).
+  Python 3.15 (devcontainer, Alpine image and main Dockerfile).
 - Every change is verified with the test suite; tests are adapted with each feature
   (e.g. the future REST API will need its own tests and fixtures).
 
 ## Dev environment (VS Code devcontainer, Alpine, `docker/alpine/Dockerfile` target `dev`)
 
-- venv `/opt/venv` (Python 3.12); `postCreateCommand` installs `requirements-pgsql.txt`
+- venv `/opt/venv` (Python 3.15); `postCreateCommand` installs `requirements-pgsql.txt`
   and `requirements-dev.txt`. Redis and PostgreSQL 17 are started by
   `grepmarx-services services` (state, logs, socket in `/var/lib/grepmarx`).
 - The app itself is **not** started automatically: run the VS Code compound
@@ -58,7 +58,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 - The suite (`tests/`) drives the real app through the Flask test client, including a
   real opengrep + AppInspector scan (eager celery). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 49 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
+- Expected today: 51 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
   commit the rule: remove the `xfail` with the fix).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -98,6 +98,9 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   (`chart.umd.min.js`), Select2, Font Awesome 6, devicon (CSS + fonts only). To upgrade,
   `npm pack` the package in a temp dir and copy the dist files.
   `test_template_assets_are_served` checks every asset path in the templates.
+- Debugging on Python 3.15: debugpy's default `sys.monitoring` tracer crashes when an
+  exception leaves a generator expression (WTForms does it); `.vscode/launch.json` sets
+  `PYDEVD_USE_SYS_MONITORING=0`. Keep it for any new launch configuration.
 - LDAP (flask-ldap3-login 1.x): settings live in `app.config`; `base/util.py`
   `configure_ldap()` reloads them from the database at each LDAP login.
 - Migrations: fresh installs use `db.create_all()` + `flask db stamp head`

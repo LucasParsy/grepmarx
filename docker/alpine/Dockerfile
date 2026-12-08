@@ -9,8 +9,8 @@
 #   docker build -f docker/alpine/Dockerfile --target app -t grepmarx:alpine .
 #   docker run -p 5000:5000 -v grepmarx-data:/var/lib/grepmarx grepmarx:alpine
 
-ARG PYTHON_VERSION=3.12
-ARG ALPINE_VERSION=3.22
+ARG PYTHON_VERSION=3.15
+ARG ALPINE_VERSION=3.23
 
 FROM python:${PYTHON_VERSION}-alpine${ALPINE_VERSION} AS base
 

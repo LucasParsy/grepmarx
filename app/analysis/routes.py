@@ -223,11 +223,11 @@ def analysis_codeview(occurence_id):
     # Get the source code file
     source_path = os.path.join(PROJECTS_SRC_PATH, str(project_id), EXTRACT_FOLDER_NAME)
     file = os.path.join(source_path, occurence.file_path)
-    # Mitigate path traversal risk
-    common_prefix = os.path.commonprefix(
-        (os.path.realpath(file), os.path.realpath(source_path))
-    )
-    if common_prefix != os.path.realpath(source_path):
+    # Mitigate path traversal risk: the resolved file must be inside the extract folder.
+    # commonpath compares path components (commonprefix compared characters, so a sibling
+    # folder such as "extract_x/" passed the check; it is also deprecated in Python 3.15).
+    real_source_path = os.path.realpath(source_path)
+    if os.path.commonpath((os.path.realpath(file), real_source_path)) != real_source_path:
         return "", 403
     # Detect file encoding
     with open(file, "rb") as f:

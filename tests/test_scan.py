@@ -9,6 +9,7 @@ import io
 import json
 import os
 import zipfile
+from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
@@ -146,6 +147,31 @@ def test_occurence_views(client, vulnerability) -> None:
     assert response.status_code == 200
     assert "return eval(x)" in response.get_data(as_text=True)
     assert client.get(f"/analysis/occurence_details/{occurence_id}").status_code == 200
+
+
+@pytest.mark.parametrize("file_path", ["../extract_x/secret.txt", "../../../../etc/hostname"])
+def test_codeview_refuses_files_outside_extract(client, vulnerability, scanned_project, db_context,
+                                                file_path: str) -> None:
+    """An occurence path pointing outside the project's extract folder is refused (403),
+    including a sibling folder whose name starts with "extract"."""
+    from app import db
+    from app.analysis.models import Occurence
+
+    occurence_id = vulnerability["occurences"][0]["id"]
+    sibling = Path("data/projects") / str(scanned_project["project_id"]) / "extract_x"
+    sibling.mkdir(exist_ok=True)
+    (sibling / "secret.txt").write_text("secret\n")
+    with db_context():
+        db.session.get(Occurence, occurence_id).file_path = file_path
+        db.session.commit()
+    try:
+        response = client.get(f"/analysis/codeview/{occurence_id}")
+        assert response.status_code == 403
+        assert "secret" not in response.get_data(as_text=True)
+    finally:
+        with db_context():
+            db.session.get(Occurence, occurence_id).file_path = vulnerability["occurences"][0]["file_path"]
+            db.session.commit()
 
 
 def test_save_occurence_status(client, vulnerability, db_context) -> None:

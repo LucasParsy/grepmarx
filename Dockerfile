@@ -1,4 +1,4 @@
-FROM nikolaik/python-nodejs:python3.13-nodejs20-slim
+FROM nikolaik/python-nodejs:python3.15-nodejs26-slim
 
 WORKDIR /opt/grepmarx
 
