@@ -20,7 +20,7 @@ class LoginForm(FlaskForm):
         validators=[
             DataRequired(),
             Regexp(
-                "^[a-zA-Z0-9-_@\.]+$",
+                r"^[a-zA-Z0-9-_@\.]+$",
                 message="Username name must contain only letters, numbers, at (@), dot (.), dash (-) or underscore (_) characters",
             ),
         ],
@@ -35,7 +35,7 @@ class CreateAccountForm(FlaskForm):
         validators=[
             DataRequired(),
             Regexp(
-                "^[a-zA-Z0-9-_@\.]+$",
+                r"^[a-zA-Z0-9-_@\.]+$",
                 message="Username name must contain only letters, numbers, dash (-) or underscore (_) characters",
             ),
         ],
@@ -52,7 +52,7 @@ class CreateUserForm(FlaskForm):
         validators=[
             DataRequired(),
             Regexp(
-                "^[a-zA-Z0-9-_@\.]+$",
+                r"^[a-zA-Z0-9-_@\.]+$",
                 message="Username name must contain only letters, numbers, at (@), dot (.), dash (-) or underscore (_) characters",
             ),
         ],

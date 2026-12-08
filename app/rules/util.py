@@ -242,7 +242,7 @@ def validate_languages_rules(form):
     if len(form.languages.data) <= 0:
         err = "Please define at least one associated language for the rule pack"
     # Check the given rule list (comma separated integers)
-    if not re.search("(\d+,)*\d+", form.rules.data, re.IGNORECASE):
+    if not re.search(r"(\d+,)*\d+", form.rules.data, re.IGNORECASE):
         err = "Please define at least one rule for the rule pack"
     return err
 

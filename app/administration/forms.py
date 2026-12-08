@@ -19,7 +19,7 @@ class UserForm(FlaskForm):
         validators=[
             DataRequired(),
             Regexp(
-                "^[a-zA-Z0-9-_@\.]+$",
+                r"^[a-zA-Z0-9-_@\.]+$",
                 message="Username name must contain only letters, numbers, at (@), dot (.), dash (-) or underscore (_) characters",
             ),
         ],
@@ -63,7 +63,7 @@ class LdapForm(FlaskForm):
         validators=[
             Optional(),
             Regexp(
-                "^[a-zA-Z0-9-_\.]+$",
+                r"^[a-zA-Z0-9-_\.]+$",
                 message="Server host must contain only letters, numbers, dash (-), dot (.), or underscore (_) characters",
             )
         ],
@@ -76,8 +76,8 @@ class LdapForm(FlaskForm):
         validators=[
             Optional(),
             Regexp(
-                "^[a-zA-Z0-9/\\-_\. ]+$",
-                message="CA certificate path must contain only letters, numbers, dash (-), slash (/), equals (=), dot (.), slash (\/), space ( ) and comma (,) characters",
+                r"^[a-zA-Z0-9/\-_\. ]+$",
+                message=r"CA certificate path must contain only letters, numbers, dash (-), slash (/), equals (=), dot (.), slash (\/), space ( ) and comma (,) characters",
             )
         ],
     )
@@ -154,7 +154,7 @@ class LdapForm(FlaskForm):
         validators=[
             Optional(),
             Regexp(
-                "^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
+                r"^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
                 message="User object filter must contain only letters, numbers, dash (-), underscore (_), parenthesis (), colon (:), exclamation mark (!), equal (=), space ( ), comma (,), ampersand (&), pipe (|) ans star (*) characters",
             )
         ],
@@ -165,7 +165,7 @@ class LdapForm(FlaskForm):
         validators=[
             Optional(),
             Regexp(
-                "^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
+                r"^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
                 message="Group object filter must contain only letters, numbers, dash (-), underscore (_), parenthesis (), colon (:), exclamation mark (!), equal (=), space ( ), comma (,), ampersand (&), pipe (|) ans star (*) characters",
             )
         ],

@@ -358,7 +358,7 @@ def load_occurence(sast_result):
     Returns:
         Occurence: fully populated occurence
     """
-    pattern = PROJECTS_SRC_PATH + "[\\/]?\d+[\\/]" + EXTRACT_FOLDER_NAME + "[\\/]?"
+    pattern = PROJECTS_SRC_PATH + r"[\/]?\d+[\/]" + EXTRACT_FOLDER_NAME + "[\\/]?"
     clean_path = re.sub(pattern, "", sast_result["path"])
     occurence = Occurence(
         file_path=clean_path, match_string=sast_result["extra"]["lines"]
