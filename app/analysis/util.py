@@ -87,6 +87,7 @@ def async_scan(self, analysis_id, scans, exports):
     # Status in now Analysing
     analysis.started_on = datetime.now()
     analysis.task_id = self.request.id
+    analysis.project.error_message = None
     db.session.commit()
     current_app.logger.info(
         "[Analysis %i] New analysis started for project '%s' (project id=%i)",
@@ -94,6 +95,7 @@ def async_scan(self, analysis_id, scans, exports):
         analysis.project.name,
         analysis.project.id,
     )
+    warnings: list[str] = []
     try:
         progress(analysis, 0)
     
@@ -101,7 +103,7 @@ def async_scan(self, analysis_id, scans, exports):
         if "SAST" in scans :
             files_to_scan, scan_path, project_rules_path, ignore = generate_opengrep_options(analysis)
             progress(analysis, 5)
-            sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports)
+            warnings += sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports)
             progress(analysis, 30)
 
         # SCA scan: invoke depscan if scan selected
@@ -119,6 +121,8 @@ def async_scan(self, analysis_id, scans, exports):
 
         progress(analysis, 100)
         analysis.project.status = STATUS_FINISHED
+        if warnings:
+            analysis.project.error_message = "\n".join(warnings)
     except Exception as e:
         current_app.logger.exception(
             "[Analysis %i] Error while scanning project '%s' (project id=%i)",
@@ -182,7 +186,14 @@ def remove_ignored_files(files_paths, ignore, scan_path):
     return result
 
 
-def sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports):
+def sast_scan(
+    analysis: Analysis,
+    files_to_scan: list[str],
+    scan_path: str,
+    project_rules_path: str,
+    ignore: set[str],
+    exports: list[str],
+) -> list[str]:
     """Run Opengrep, possibly multiple times if there is a lot of files,
     in order to avoid issues with shell limits. The maximum number of files
     for a specific scan is defined in utils.OPENGREP_MAX_FILES.
@@ -197,6 +208,9 @@ def sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, ex
         project_rules_path (str): path to the folder with opengrep YML rules
         ignore (set): patterns of paths / filenames to skip
         exports (list): additional export formats ("SARIF", "TEXT")
+
+    Returns:
+        list[str]: warnings for the user, eg. chunks that timed out.
     """
     current_app.logger.info("[Analysis %i] Starting SAST scan (opengrep)", analysis.id)
     reports_path = os.path.join(
@@ -215,6 +229,8 @@ def sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, ex
         nb_files - len(files_to_scan),
     )
     total_scans = -(-len(files_to_scan) // OPENGREP_MAX_FILES)
+    timed_out_chunks = 0
+    unscanned_files = 0
     # Run opengrep multiple times if there is a lot of files to avoid issues with shell limits
     for i in range(0, len(files_to_scan), OPENGREP_MAX_FILES):
         current_app.logger.info(
@@ -230,12 +246,28 @@ def sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, ex
         if "TEXT" in exports:
             outputs["text"] = os.path.join(reports_path, f"sast_report_{i}.txt")
         res = opengrep_invoke(analysis, files_chunk, project_rules_path, outputs)
+        if res is None:
+            timed_out_chunks += 1
+            unscanned_files += len(files_chunk)
+            continue
         # Load results into the analysis object
         load_sast_scan_results(analysis, res)
     current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
+    if timed_out_chunks:
+        return [
+            f"SAST (opengrep): {timed_out_chunks}/{total_scans} execution(s) timed out after "
+            f"{OPENGREP_TIMEOUT} seconds, {unscanned_files}/{len(files_to_scan)} files were "
+            "not scanned: results are incomplete."
+        ]
+    return []
 
 
-def opengrep_invoke(analysis, files_to_scan, project_rules_path, outputs):
+def opengrep_invoke(
+    analysis: Analysis,
+    files_to_scan: list[str],
+    project_rules_path: str,
+    outputs: dict[str, str],
+) -> str | None:
     """Launch a opengrep scan.
 
     Args:
@@ -243,9 +275,12 @@ def opengrep_invoke(analysis, files_to_scan, project_rules_path, outputs):
         files_to_scan (list): files' paths to be scanned
         project_rules_path (str): path to the folder with opengrep YML rules
         outputs (dict): output format ("json", "sarif", "text") -> destination file path
+
+    Returns:
+        str | None: opengrep's JSON output. "" when no file to scan, None when timeout.
     """
     if len(files_to_scan) <= 0:
-        return
+        return ""
     cmd = [
         OPENGREP,
         "scan",
@@ -268,9 +303,17 @@ def opengrep_invoke(analysis, files_to_scan, project_rules_path, outputs):
     # Other exceptions will be catched in async_scan()
     except subprocess.TimeoutExpired:
         current_app.logger.warning(
-            "Opengrep scan was cancelled because exceeding defined timeout (%i seconds)",
+            "[Analysis %i] Opengrep scan of %i files was cancelled because exceeding "
+            "defined timeout (%i seconds): these files were not scanned",
+            analysis.id,
+            len(files_to_scan),
             OPENGREP_TIMEOUT,
         )
+        # A killed run may have left truncated reports: don't export them
+        for path in outputs.values():
+            if os.path.isfile(path):
+                os.remove(path)
+        return None
     return result
 
 

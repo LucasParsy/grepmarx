@@ -163,6 +163,9 @@
                                         <td>
                                             {% if c_project.status == 0 %}
                                             <span class="badge badge-lg bg-primary p-2 pl-3 pr-3">New</span>
+                                            {% elif c_project.status == 1 and c_project.error_message %}
+                                            <span class="badge badge-lg bg-warning p-2 pl-3 pr-3 scan-warning"
+                                                title="{{ c_project.error_message }}">Done <i class="fas fa-triangle-exclamation"></i></span>
                                             {% elif c_project.status == 1 %}
                                             <span class="badge badge-lg bg-success p-2 pl-3 pr-3">Done</span>
                                             {% elif c_project.status == 2 %}

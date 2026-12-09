@@ -59,7 +59,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 63 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
+- Expected today: 64 passed, 1 skipped (network), 1 xfailed (`/rules/add` doesn't
   commit the rule: remove the `xfail` with the fix).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).

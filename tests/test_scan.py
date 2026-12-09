@@ -8,13 +8,14 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import zipfile
 from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
 
-from sample_data import SAMPLE_PROJECT_FILES, SAMPLE_RULE_ID
+from sample_data import SAMPLE_PROJECT_FILES, SAMPLE_RULE_ID, SCAN_IGNORE_LIST
 
 
 @pytest.fixture
@@ -212,6 +213,59 @@ def test_dependencies_pages(client, scanned_project) -> None:
         data={"analysis_id": str(analysis_id), "dependency_column": []},
     )
     assert response.status_code == 200
+
+
+def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, workdir, db_context,
+                                      monkeypatch) -> None:
+    """A timed-out opengrep run (one file per run here) drops its files' findings: the scan
+    still finishes, but with a warning shown in the projects list and on the dashboard,
+    and without the killed run's reports. A clean rescan clears the warning."""
+    if not os.access(__import__("app.constants").constants.OPENGREP, os.X_OK):
+        pytest.skip("opengrep not runnable")
+    import app.analysis.util as util
+    from app import db
+    from app.analysis.models import Vulnerability
+    from app.projects.models import Project
+
+    project_id = create_project("timeout")
+    launch = {"project_id": str(project_id), "rule_packs": [str(rule_pack_id)], "scans": ["SAST"],
+              "exports": ["SARIF"], "ignore_filenames": SCAN_IGNORE_LIST}
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        # Opengrep run on src/app.py (the file with the finding): leave a partial report
+        # behind, then time out
+        if cmd[0] == util.OPENGREP and any(arg.endswith("src/app.py") for arg in cmd):
+            for arg in cmd:
+                if arg.startswith("--sarif-output="):
+                    Path(arg.split("=", 1)[1]).write_text("{truncated")
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(util, "OPENGREP_MAX_FILES", 1)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert client.post("/analysis/scans/launch", data=launch).status_code == 302
+    with db_context():
+        project = db.session.get(Project, project_id)
+        assert project.status == 1, project.error_message  # finished, not failed
+        assert "1/2 execution(s) timed out" in project.error_message
+        assert "1/2 files were not scanned" in project.error_message
+        assert Vulnerability.query.filter_by(analysis_id=project.analysis.id).count() == 0
+    # Only the report of the run that completed (src/lib.py) is left
+    reports = workdir / "data" / "projects" / str(project_id) / "reports"
+    assert len(list(reports.glob("sast_report_*.sarif"))) == 1
+    assert all(json.loads(f.read_text()) for f in reports.glob("sast_report_*.sarif"))
+    assert "scan-warning" in client.get("/projects").get_data(as_text=True)
+    dashboard = client.get(f"/projects/{project_id}").get_data(as_text=True)
+    assert "The last scan is incomplete" in dashboard and "timed out" in dashboard
+
+    monkeypatch.setattr(subprocess, "run", real_run)
+    assert client.post("/analysis/scans/launch", data=launch).status_code == 302
+    with db_context():
+        project = db.session.get(Project, project_id)
+        assert project.status == 1 and not project.error_message
+        assert Vulnerability.query.filter_by(analysis_id=project.analysis.id).count() == 1
+    assert "The last scan is incomplete" not in client.get(f"/projects/{project_id}").get_data(as_text=True)
 
 
 # --- exports ------------------------------------------------------------------

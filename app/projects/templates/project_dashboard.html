@@ -63,6 +63,15 @@ that could compromise the confidentiality, integrity, or availability of the sys
 
     <!-- Main content -->
     <section class="content">
+        {%- if project.status == 1 and project.error_message %}
+        <div class="callout callout-warning scan-warning">
+            <h5><i class="fas fa-triangle-exclamation text-warning"></i> The last scan is incomplete</h5>
+            {% for line in project.error_message.splitlines() %}
+            <p>{{ line }}</p>
+            {% endfor %}
+            <p class="text-muted">See the scan log for details.</p>
+        </div>
+        {%- endif %}
 
         <div class="row">
             <div class="col-12 col-sm-6 col-md-3">
