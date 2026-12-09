@@ -90,3 +90,56 @@ def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: st
     assert not (workdir / "data" / "rules" / "local_rules" / f"{name.replace(' ', '_')}.yml").exists()
     with db_context():
         assert Rule.query.filter_by(title="no-severity").count() == 0
+
+
+MULTI_RULES = """rules:
+  - id: multi-exec
+    languages: [python]
+    message: exec call
+    severity: WARNING
+    pattern: exec(...)
+  - id: multi-compile
+    languages: [python]
+    message: compile call
+    severity: INFO
+    pattern: compile(...)
+"""
+
+
+def test_sync_file_with_several_rules(client, workdir, db_context) -> None:
+    """Each rule of a multi-rule file gets its own Rule (they all used to share one row, the
+    last rule overwriting the others); a rule removed from the file is deleted, the others
+    keep their id (rule packs reference them)."""
+    from app.rules.models import Rule
+
+    rule_file = workdir / "data" / "rules" / "local_rules" / "python" / "multi.yaml"
+    rule_file.parent.mkdir(parents=True, exist_ok=True)
+    rule_file.write_text(MULTI_RULES)
+    assert client.get("/rules/sync").status_code == 200
+    with db_context():
+        rules = {r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")}
+    assert set(rules) == {"multi-exec", "multi-compile"}
+
+    rule_file.write_text(MULTI_RULES.split("  - id: multi-compile")[0])
+    assert client.get("/rules/sync").status_code == 200
+    with db_context():
+        after = {r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")}
+    assert after == {"multi-exec": rules["multi-exec"]}
+
+
+def test_copy_rule_keeps_only_the_selected_rule(tmp_path) -> None:
+    import yaml
+
+    from app.analysis.util import copy_rule
+
+    multi = tmp_path / "multi.yaml"
+    multi.write_text(MULTI_RULES)
+    copy_rule(str(multi), str(tmp_path / "out.yaml"), "multi-compile")
+    rules = yaml.safe_load((tmp_path / "out.yaml").read_text())["rules"]
+    assert [r["id"] for r in rules] == ["multi-compile"]
+    assert rules[0]["pattern"] == "compile(...)"
+    # A single-rule file is copied byte for byte
+    single = tmp_path / "single.yaml"
+    single.write_text("# comment kept\n" + MULTI_RULES.split("  - id: multi-compile")[0])
+    copy_rule(str(single), str(tmp_path / "out2.yaml"), "multi-exec")
+    assert (tmp_path / "out2.yaml").read_text() == single.read_text()

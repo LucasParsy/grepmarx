@@ -111,13 +111,19 @@ def save_rule_in_db(filename: str) -> int:
                 category = ".".join(file_path.split(os.path.sep)[1:][:-1])
                 # Extract rules from the file, if any
                 if "rules" in yml_rules and file_path[-10:] != ".test.yaml":
+                    # Rule ids found in the file, to delete rules removed from it
+                    rule_ids = set()
                     for c_rule in yml_rules["rules"]:
                         # Skip deprecated rules
                         if "metadata" in c_rule and "deprecated" in c_rule["metadata"]:
                             if c_rule["metadata"]["deprecated"]:
                                 continue
-                        rule = Rule.query.filter_by(file_path=file_path).first()
-                        # Create a new rule only if the file doesn't corresponds to an existing
+                        rule_ids.add(c_rule["id"])
+                        # A file may hold several rules: look a rule up by file and id
+                        rule = Rule.query.filter_by(
+                            file_path=file_path, title=c_rule["id"]
+                        ).first()
+                        # Create a new rule only if it doesn't correspond to an existing
                         # rule, in order to keep ids and not break RulePacks
                         if rule is None:
                             rule = Rule()
@@ -174,6 +180,15 @@ def save_rule_in_db(filename: str) -> int:
                             repository + "/" + rule.category + "/" + rule.title,
                         )
                         imported += 1
+                    # Rules removed from the file (or now deprecated)
+                    for stale in Rule.query.filter_by(file_path=file_path).all():
+                        if stale.title not in rule_ids:
+                            current_app.logger.info(
+                                "Delete from DB rule which isn't in %s anymore: %s",
+                                file_path,
+                                stale.title,
+                            )
+                            db.session.delete(stale)
     return imported
 
 

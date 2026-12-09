@@ -16,6 +16,7 @@ from shutil import copyfile, rmtree
 import subprocess
 import traceback
 import redis
+from yaml import safe_dump, safe_load
 from packageurl import PackageURL
 
 from flask import current_app, make_response
@@ -534,12 +535,30 @@ def import_rules(analysis, rule_folder):
                     + c_rule.title
                     + next(iter(RULE_EXTENSIONS)),
                 )
-            copyfile(src, dst)
+            copy_rule(src, dst, c_rule.title)
             current_app.logger.debug(
                 "Imported rule for project with id=%i: %s",
                 analysis.project.id,
                 dst,
             )
+
+
+def copy_rule(src: str, dst: str, rule_id: str) -> None:
+    """Copy the rule `rule_id` of the YAML rule file `src` into `dst`.
+
+    A file holding a single rule is copied as is. From a file holding several rules,
+    only `rule_id` is written: copying the whole file would run its other rules too
+    (even if they are not in the rule pack), once per selected rule of that file.
+    """
+    with open(src) as f:
+        content = safe_load(f)
+    rules = content.get("rules") if isinstance(content, dict) else None
+    if not isinstance(rules, list) or len(rules) <= 1:
+        copyfile(src, dst)
+        return
+    selected = [r for r in rules if isinstance(r, dict) and r.get("id") == rule_id]
+    with open(dst, "w") as f:
+        safe_dump({"rules": selected}, f, sort_keys=False, allow_unicode=True)
 
 
 def vulnerabilities_sorted_by_severity(analysis):
