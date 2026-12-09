@@ -108,8 +108,8 @@ def projects_dashboard(project_id):
                 selected_option=selected_option,
             )
         )
-    # Get the 5 first inspector matches
-    features = project.appinspector.match[0:5]
+    # Get the 5 first inspector matches (none when the scan didn't include AppInspector)
+    features = project.appinspector.match[0:5] if project.appinspector else []
     return render_template(
         "project_dashboard.html",
         project=project,

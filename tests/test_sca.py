@@ -244,6 +244,7 @@ def test_sca_dependencies_pages(client, sca_project, db_context) -> None:
     from app.analysis.models import VulnerableDependency
 
     analysis_id = sca_project["analysis_id"]
+    assert client.get(f"/projects/{sca_project['project_id']}").status_code == 200
     page = client.get(f"/analysis/dependencies/{analysis_id}").get_data(as_text=True)
     assert "CVE-2023-30861" in page
     with db_context():
