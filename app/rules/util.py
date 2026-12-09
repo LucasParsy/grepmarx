@@ -3,8 +3,11 @@
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+import json
 import os
 import re
+import subprocess
+from dataclasses import dataclass, field
 from glob import glob
 from datetime import datetime
 from shutil import rmtree
@@ -18,6 +21,8 @@ from app.constants import (
     RULE_EXTENSIONS,
     RULES_PATH,
     LOCAL_RULES_PATH,
+    OPENGREP,
+    OPENGREP_VALIDATE_TIMEOUT,
     SEVERITY_CRITICAL,
     SEVERITY_HIGH,
     SEVERITY_INFO,
@@ -42,154 +47,251 @@ def get_languages_names():
     return language_names
 
 
-def sync_db(rules_folder):
+def sync_db(rules_folder: str) -> list[str]:
     """Parse all opengrep YAML rule files in the given folder, and for each
     rule create new a Rule object and persist it in the database. Existing rules ID
     are kept to preserve rule packs consistency.
 
     Args:
         rules_folder (str): path of the folder containing opengrep YAML rule files
+
+    Returns:
+        list[str]: problems for the user (skipped folders, invalid files)
     """
+    problems: list[str] = []
+    registered = {repo.name for repo in RuleRepository.query.all()} | {LOCAL_RULES}
+    skipped_folders = set()
     # Get all YML files in the folder
     rules_filenames = list()
     for c_ext in RULE_EXTENSIONS:
         rules_filenames += glob(
             pathname=os.path.join(rules_folder, "**", "*" + c_ext), recursive=True
         )
-    # Parse rules in these files
-    for c_filename in rules_filenames:
-        save_rule_in_db(c_filename)
+    # Group files by top-level folder (one validation per repository)
+    by_folder: dict[str, list[str]] = {}
+    for c_filename in sorted(rules_filenames):
+        folder = os.path.relpath(c_filename, rules_folder).split(os.path.sep)[0]
+        if folder not in registered:
+            skipped_folders.add(folder)
+        else:
+            by_folder.setdefault(folder, []).append(c_filename)
+    for folder, filenames in by_folder.items():
+        validation = validate_rules(os.path.join(rules_folder, folder))
+        if validation is None:
+            problems.append(f"{folder}/: opengrep could not run, rules were not validated")
+        for c_filename in filenames:
+            try:
+                problems += save_rule_in_db(c_filename, validation)[1]
+            # Unexpected content: skip the file, keep syncing the others
+            except Exception as e:
+                current_app.logger.exception("Rule file skipped: %s", c_filename)
+                problems.append(f"{os.path.relpath(c_filename, rules_folder)}: skipped ({e!r})")
+    for folder in sorted(skipped_folders):
+        current_app.logger.warning(
+            "Folder `%s' doesn't match a registered rule repository: its rules were not imported",
+            folder,
+        )
+        problems.insert(
+            0,
+            f"{folder}/: not a registered rule repository, its rules were not imported "
+            f"(add the repository in Administration, or move the rules to {LOCAL_RULES}/)",
+        )
     db.session.commit()
-    # Research & destroy rules in DB which doesn't exist on the FS
+    # Research & destroy rules in DB which doesn't exist on the FS (or in a skipped folder)
     all_rules = Rule.query.all()
     for rule in all_rules:
-        if not os.path.isfile(os.path.join(rules_folder, rule.file_path)):
+        if not os.path.isfile(os.path.join(rules_folder, rule.file_path)) or (
+            rule.file_path.split(os.path.sep)[0] in skipped_folders
+        ):
             current_app.logger.info(
-                "Delete from DB rule which isn't in repos anymore: %s",
-                rule.repository.name + "/" + rule.category + "/" + rule.title,
+                "Delete from DB rule which isn't in repos anymore: %s", rule.file_path + " / " + rule.title
             )
             db.session.delete(rule)
     db.session.commit()
+    return problems
 
 
-def save_rule_in_db(filename: str) -> int:
-    """Add opengrep YAML rules in db.
+@dataclass
+class RuleValidation:
+    """Errors reported by `opengrep --validate`. Most errors name their file; rule parse
+    errors (eg. an invalid pattern) only name the rule, as
+    "<folder of the file, relative to the current directory, dotted>.<rule id>"."""
+
+    by_file: dict[str, list[str]] = field(default_factory=dict)  # normalized path -> messages
+    by_rule_id: dict[str, str] = field(default_factory=dict)  # dotted rule id -> message
+
+    def errors_for(self, filename: str, rule_ids: list[str] | None = None) -> list[str]:
+        """Messages for a rule file and rule_ids"""
+        errors = list(self.by_file.get(os.path.normpath(filename), []))
+        prefix = os.path.dirname(os.path.relpath(filename)).replace(os.path.sep, ".")
+        for rule_id in rule_ids or []:
+            message = self.by_rule_id.get(f"{prefix}.{rule_id}" if prefix else rule_id)
+            if message:
+                errors.append(f"rule '{rule_id}': {message}")
+        return errors
+
+
+def validate_rules(path: str) -> RuleValidation | None:
+    """Validate a rule file or folder with `opengrep scan --validate`.
+    Args:
+        path (str): rule file or folder.
+
+    Returns:
+        RuleValidation | None: the errors, or None if opengrep could not run
+    """
+    try:
+        process = subprocess.run(
+            [OPENGREP, "scan", "--validate", "--config", path, "--json", "--quiet"],
+            capture_output=True,
+            text=True,
+            timeout=OPENGREP_VALIDATE_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        current_app.logger.error("opengrep --validate failed on %s: %r", path, e)
+        return None
+    # A valid configuration gives exit code 0 and no output at all
+    if process.returncode == 0 and not process.stdout.strip():
+        return RuleValidation()
+    try:
+        output = json.loads(process.stdout)
+    except ValueError:
+        current_app.logger.error(
+            "opengrep --validate on %s exited with code %i without JSON output:\n%s",
+            path,
+            process.returncode,
+            process.stderr,
+        )
+        return None
+    validation = RuleValidation()
+    for error in output.get("errors", []):
+        # Lint advice on a valid rule (eg. "Two identical pattern clauses were
+        # detected"): the rule runs, don't reject it
+        if error.get("type") == "Semgrep match found":
+            continue
+        # Short text: "long_msg", or the line after "Rule parse error in rule <id>:"
+        message = error.get("message", "")
+        text = error.get("long_msg") or (message.splitlines()[1:2] or [message])[0].strip()
+        # First sentence only (some messages go on with advice)
+        text = text.split(". ")[0].rstrip(".")
+        if not error.get("long_msg") and error.get("type"):
+            text = f"{error['type']}: {text}"  # eg. "Invalid YAML: ...", "Rule parse error: ..."
+        line = (error.get("spans") or [{}])[0].get("start", {}).get("line")
+        if line:
+            text = f"line {line}: {text}"
+        if error.get("path"):
+            validation.by_file.setdefault(os.path.normpath(error["path"]), []).append(text)
+        elif error.get("rule_id"):
+            validation.by_rule_id[error["rule_id"]] = text
+        else:
+            current_app.logger.warning("opengrep --validate on %s: %s", path, message)
+    return validation
+
+
+def save_rule_in_db(
+    filename: str, validation: RuleValidation | None = None
+) -> tuple[int, list[str]]:
+    """Add (or update) in the database opengrep rule file.
 
     Args:
         filename (str): path of the rule file, under RULES_PATH
+        validation (RuleValidation | None): opengrep's validation. None: not validated
 
     Returns:
-        int: number of rules imported (0 if invalid file)
+        tuple[int, list[str]]: number of rules imported, problems for the user
     """
     imported = 0
-    with open(filename, "r") as yml_stream:
-        # Repository name is the folder name of the rule file
-        file_path = filename.replace(RULES_PATH, "")
-        repository = file_path.split(os.path.sep)[0]
-        # Check if the folder matches an existing repository
-        if (
-            RuleRepository.query.filter_by(name=repository).first()
-            and repository != LOCAL_RULES is None
-        ):
+    file_path = filename.replace(RULES_PATH, "")
+    # Repository name is the folder name of the rule file
+    repository = file_path.split(os.path.sep)[0]
+    try:
+        with open(filename, "r") as yml_stream:
+            yml_rules = safe_load(yml_stream)
+    except (YAMLError, UnicodeDecodeError) as e:
+        current_app.logger.info("Rule YAML file was skipped because not parseable: %s", filename)
+        current_app.logger.debug(e)
+        errors = validation.errors_for(filename) if validation else []
+        return 0, [f"{file_path}: {'; '.join(errors or ['not parseable YAML'])}"]
+    if not isinstance(yml_rules, dict) or "rules" not in yml_rules or file_path.endswith(".test.yaml"):
+        return 0, []
+    if not isinstance(yml_rules["rules"], list):
+        return 0, [f"{file_path}: 'rules' is not a list"]
+    if validation:
+        rule_ids = [r["id"] for r in yml_rules["rules"] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        errors = validation.errors_for(filename, rule_ids)
+        if errors:
+            current_app.logger.info("Rule file rejected by opengrep: %s: %s", filename, errors)
+            return 0, [f"{file_path}: {'; '.join(errors)}"]
+    category = ".".join(file_path.split(os.path.sep)[1:][:-1])
+    rule_repository = RuleRepository.query.filter_by(name=repository).first()
+    supported_languages = SupportedLanguage.query.all()
+    # Rule ids found in the file, to delete rules removed from it
+    rule_ids = set()
+    for c_rule in yml_rules["rules"]:
+        metadata = c_rule.get("metadata") if isinstance(c_rule.get("metadata"), dict) else {}
+        # Skip deprecated rules
+        if metadata.get("deprecated"):
+            continue
+        rule_ids.add(c_rule["id"])
+        # A file may hold several rules: look a rule up by file and id
+        rule = Rule.query.filter_by(file_path=file_path, title=c_rule["id"]).first()
+        # Create a new rule only if it doesn't correspond to an existing
+        # rule, in order to keep ids and not break RulePacks
+        if rule is None:
+            rule = Rule()
+            db.session.add(rule)
+        # Basic rule information
+        rule.title = c_rule["id"]
+        rule.file_path = file_path
+        rule.repository = rule_repository
+        rule.category = category
+        # Associate the rule with a known, supported language
+        if "languages" in c_rule:
+            # reset to avoid duplicates in RuleToSupportedLanguageAssociation!
+            rule.languages = list()
+            for c_language in c_rule["languages"]:
+                for c_sl in supported_languages:
+                    # Check if the SupportedLanguage's name or shortname matches with the rule's language
+                    if c_sl.name.lower() == c_language.lower() or (
+                        c_sl.shortname is not None
+                        and c_sl.shortname.lower() == c_language.lower()
+                    ):
+                        rule.languages.append(c_sl)
+        # Add metadata: OWASP and CWE ids
+        if "cwe" in metadata:
+            # There may be multiple CWE ids
+            if type(metadata["cwe"]) is list:
+                rule.cwe = metadata["cwe"][0]
+            else:
+                rule.cwe = metadata["cwe"]
+        if "owasp" in metadata:
+            # There may be multiple OWASP ids (eg. 2017, 2021...)
+            if type(metadata["owasp"]) is list:
+                rule.owasp = metadata["owasp"][0]
+            else:
+                rule.owasp = metadata["owasp"]
+        # Add impact, likelihood and confidence if present
+        if "impact" in metadata:
+            rule.impact = metadata["impact"]
+        if "likelihood" in metadata:
+            rule.likelihood = metadata["likelihood"]
+        if "confidence" in metadata:
+            rule.confidence = metadata["confidence"]
+        # Replace rule level/severity by a calculated one
+        rule.severity = c_rule["severity"]
+        generate_severity(rule)
+        current_app.logger.debug(
+            "Rule imported in DB: %s",
+            repository + "/" + rule.category + "/" + rule.title,
+        )
+        imported += 1
+    # Rules removed from the file (or now deprecated)
+    for stale in Rule.query.filter_by(file_path=file_path).all():
+        if stale.title not in rule_ids:
             current_app.logger.info(
-                "Folder does not match a registered rule repository. You should manually remove the unused `%s' folder.",
-                repository,
+                "Delete from DB rule which isn't in %s anymore: %s", file_path, stale.title
             )
-        else:
-            # Parse yaml content
-            yml_ok = True
-            try:
-                yml_rules = safe_load(yml_stream)
-            # Skip file if not parseable
-            except YAMLError as e:
-                current_app.logger.info(
-                    "Rule YAML file was skipped because not parseable: %s", filename
-                )
-                current_app.logger.debug(e)
-                yml_ok = False
-            if yml_ok and isinstance(yml_rules, dict):
-                category = ".".join(file_path.split(os.path.sep)[1:][:-1])
-                # Extract rules from the file, if any
-                if "rules" in yml_rules and file_path[-10:] != ".test.yaml":
-                    # Rule ids found in the file, to delete rules removed from it
-                    rule_ids = set()
-                    for c_rule in yml_rules["rules"]:
-                        # Skip deprecated rules
-                        if "metadata" in c_rule and "deprecated" in c_rule["metadata"]:
-                            if c_rule["metadata"]["deprecated"]:
-                                continue
-                        rule_ids.add(c_rule["id"])
-                        # A file may hold several rules: look a rule up by file and id
-                        rule = Rule.query.filter_by(
-                            file_path=file_path, title=c_rule["id"]
-                        ).first()
-                        # Create a new rule only if it doesn't correspond to an existing
-                        # rule, in order to keep ids and not break RulePacks
-                        if rule is None:
-                            rule = Rule()
-                            db.session.add(rule)
-                        # Basic rule information
-                        rule.title = c_rule["id"]
-                        rule.file_path = file_path
-                        rule.repository = RuleRepository.query.filter_by(
-                            name=repository
-                        ).first()
-                        rule.category = category
-                        # Associate the rule with a known, supported language
-                        if "languages" in c_rule:
-                            rule.languages = (
-                                list()
-                            )  # reset to avoid duplicates in RuleToSupportedLanguageAssociation!
-                            supported_languages = SupportedLanguage.query.all()
-                            for c_language in c_rule["languages"]:
-                                print(c_language)
-                                for c_sl in supported_languages:
-                                    # Check if the SupportedLanguage's name or shortname matches with the rule's language
-                                    if c_sl.name.lower() == c_language.lower() or (
-                                        c_sl.shortname is not None
-                                        and c_sl.shortname.lower() == c_language.lower()
-                                    ):
-                                        rule.languages.append(c_sl)
-                        # Add metadata: OWASP and CWE ids
-                        if "metadata" in c_rule:
-                            metadata = c_rule["metadata"]
-                            if "cwe" in metadata:
-                                # There may be multiple CWE ids
-                                if type(metadata["cwe"]) is list:
-                                    rule.cwe = metadata["cwe"][0]
-                                else:
-                                    rule.cwe = metadata["cwe"]
-                            if "owasp" in metadata:
-                                # There may be multiple OWASP ids (eg. 2017, 2021...)
-                                if type(metadata["owasp"]) is list:
-                                    rule.owasp = metadata["owasp"][0]
-                                else:
-                                    rule.owasp = metadata["owasp"]
-                            # Add impact, likelihood and confidence if present
-                            if "impact" in metadata:
-                                rule.impact = metadata["impact"]
-                            if "likelihood" in metadata:
-                                rule.likelihood = metadata["likelihood"]
-                            if "confidence" in metadata:
-                                rule.confidence = metadata["confidence"]
-                        # Replace rule level/severity by a calculated one
-                        rule.severity = c_rule["severity"]
-                        generate_severity(rule)
-                        current_app.logger.debug(
-                            "Rule imported in DB: %s",
-                            repository + "/" + rule.category + "/" + rule.title,
-                        )
-                        imported += 1
-                    # Rules removed from the file (or now deprecated)
-                    for stale in Rule.query.filter_by(file_path=file_path).all():
-                        if stale.title not in rule_ids:
-                            current_app.logger.info(
-                                "Delete from DB rule which isn't in %s anymore: %s",
-                                file_path,
-                                stale.title,
-                            )
-                            db.session.delete(stale)
-    return imported
+            db.session.delete(stale)
+    return imported, []
 
 
 def add_new_rule(name, code):

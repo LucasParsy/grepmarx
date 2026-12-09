@@ -12,6 +12,17 @@
             {% endfor %}
         {% endif %}
         {% endwith %}
+        {% with messages = get_flashed_messages(category_filter=["warning"]) %}
+        {% if messages %}
+            {% for message in messages %}
+                $(document).Toasts('create', {
+                    class: 'bg-warning',
+                    title: 'Warning',
+                    autohide: false,
+                    body: {{ message | tojson }}
+                });
+            {% endfor %}
+        {% endif %}{% endwith %}
 
     <!-- Error messages -->
     {% with messages = get_flashed_messages(category_filter=["error"]) %}

@@ -29,6 +29,7 @@ APPLICATION_INSPECTOR = os.environ.get(
 OPENGREP = os.environ.get("GREPMARX_OPENGREP", "app/third-party/opengrep/opengrep_manylinux_x86")
 OPENGREP_MAX_FILES = 10000
 OPENGREP_TIMEOUT = 3600 # 1 hour
+OPENGREP_VALIDATE_TIMEOUT = 300 # 5 minutes, rule validation (one call per rule repository)
 DEPSCAN_TIMEOUT = 1800 # 30 minutes
 # depscan vulnerability database location when VDB_HOME is not set
 DEPSCAN_DEFAULT_VDB_HOME = "data/vdb"

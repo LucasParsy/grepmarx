@@ -59,7 +59,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 74 passed, 1 skipped (network).
+- Expected today: 77 passed, 1 skipped (network).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
 - For changes that shouldn't alter output (upgrades, refactors):
@@ -100,6 +100,12 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   `detail`), the affected version is a range (version from the purl), insights are joined
   by a literal `\n`, component properties (`SrcFile`) are only in the SBOM
   (`sbom-<type>.cdx.json`, merged by `merge_sbom_properties()`).
+- Rules sync / `/rules/add` validate with `opengrep scan --validate --json` (one call per
+  repository folder, ~1–3 s): valid config = exit 0 and *empty* stdout; most errors carry
+  `path`, rule parse errors (invalid pattern) only a dotted `rule_id`
+  (`<folder relative to cwd, dotted>.<id>`); "Semgrep match found" errors are lint advice,
+  ignored. Non-rule YAML (no `rules:` key) is reported invalid by opengrep but skipped by
+  grepmarx before. If opengrep can't run, rules are imported unvalidated (warning).
 - WTForms 3.3: choices are `SelectChoice` objects; templates read
   `choice.value` / `choice.label` (tuple unpacking breaks).
 - Frontend libraries are vendored (no npm build) in `app/base/static/assets/plugins/`, only

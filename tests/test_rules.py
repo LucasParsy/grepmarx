@@ -6,6 +6,14 @@ import pytest
 from sample_data import SAMPLE_RULE_ID
 
 
+def opengrep_runs() -> bool:
+    import os
+
+    from app.constants import OPENGREP
+
+    return os.access(OPENGREP, os.X_OK)
+
+
 def test_rules_sync_imports_sample_rule(sample_rule_ids, db_context) -> None:
     from app import db
     from app.rules.models import Rule
@@ -72,24 +80,31 @@ def test_add_local_rule(client, workdir, db_context) -> None:
 
 
 @pytest.mark.parametrize(
-    "name, code",
+    "name, code, problem",
     [
-        ("broken yaml", "rules:\n  - id: [unclosed\n"),
-        ("no rules", "foo: bar\n"),
-        ("empty", "# only a comment\n"),
-        ("no severity", "rules:\n  - id: no-severity\n    languages: [python]\n    pattern: exec(...)\n"),
+        ("broken yaml", "rules:\n  - id: [unclosed\n", "Invalid YAML"),
+        ("no rules", "foo: bar\n", "list with at least one rule found"),
+        ("empty", "# only a comment\n", "list with at least one rule found"),
+        ("no message", "rules:\n  - id: no-message\n    languages: [python]\n    severity: INFO\n"
+         "    pattern: exec(...)\n", "Missing required field message"),
+        ("bad pattern", "rules:\n  - id: bad-pattern\n    languages: [python]\n    message: m\n"
+         "    severity: INFO\n    pattern: exec((\n", "Rule parse error: Invalid pattern for Python"),
     ],
 )
-def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: str) -> None:
-    """An invalid rule is refused with an error message, and its file is not kept."""
+def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: str, problem: str) -> None:
+    """An invalid rule (checked by opengrep --validate) is refused with opengrep's message,
+    and its file is not kept."""
+    if not opengrep_runs():
+        pytest.skip("opengrep not runnable: rules are not validated")
     from app.rules.models import Rule
 
     response = client.post("/rules/add", data={"save-local-rule": "1", "name": name, "rule": code})
     assert response.status_code == 200
-    assert "No valid rule found" in response.get_data(as_text=True)
+    assert "The rule was not added" in response.get_data(as_text=True)
+    assert problem in response.get_data(as_text=True)  # warning toast (JSON-escaped quotes)
     assert not (workdir / "data" / "rules" / "local_rules" / f"{name.replace(' ', '_')}.yml").exists()
     with db_context():
-        assert Rule.query.filter_by(title="no-severity").count() == 0
+        assert Rule.query.filter(Rule.title.in_(["no-message", "bad-pattern"])).count() == 0
 
 
 MULTI_RULES = """rules:
@@ -143,3 +158,62 @@ def test_copy_rule_keeps_only_the_selected_rule(tmp_path) -> None:
     single.write_text("# comment kept\n" + MULTI_RULES.split("  - id: multi-compile")[0])
     copy_rule(str(single), str(tmp_path / "out2.yaml"), "multi-exec")
     assert (tmp_path / "out2.yaml").read_text() == single.read_text()
+
+
+def test_sync_skips_invalid_files_and_unregistered_folders(client, workdir, db_context) -> None:
+    """A file opengrep --validate rejects no longer aborts the sync: it is skipped as a
+    whole and listed in a warning with opengrep's messages; the other files are imported.
+    YAML files that are not rule files are ignored silently. Folders that are not a
+    registered repository (nor local_rules) are skipped as a whole."""
+    if not opengrep_runs():
+        pytest.skip("opengrep not runnable: rules are not validated")
+    from app.rules.models import Rule
+
+    rules = workdir / "data" / "rules"
+    files = {
+        rules / "local_rules" / "bad" / "broken.yaml": "rules:\n  - id: [unclosed\n",
+        rules / "local_rules" / "bad" / "partly.yaml": (
+            "rules:\n  - id: partly-good\n    languages: [python]\n    message: m\n"
+            "    severity: INFO\n    pattern: exec(...)\n  - id: partly-bad\n    pattern: eval(...)\n"
+        ),
+        rules / "local_rules" / "bad" / "workflow.yml": "on: push\njobs: {}\n",
+        rules / "stray" / "python" / "stray.yaml": (
+            "rules:\n  - id: stray-rule\n    languages: [python]\n    message: m\n"
+            "    severity: INFO\n    pattern: exec(...)\n"
+        ),
+    }
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    try:
+        assert client.get("/rules/sync").status_code == 200
+        page = client.get("/rules/sync_success", follow_redirects=True).get_data(as_text=True)
+        assert "Rules were successfully synced" in page
+        assert "Rules sync: 3 problem(s)" in page
+        assert "stray/: not a registered rule repository" in page
+        assert "local_rules/bad/broken.yaml: Invalid YAML" in page
+        assert "local_rules/bad/partly.yaml: line 7: missing languages" in page
+        assert "workflow.yml" not in page
+        with db_context():
+            titles = {r.title for r in Rule.query.all()}
+        assert SAMPLE_RULE_ID in titles  # valid files still imported
+        assert not {"partly-good", "partly-bad", "stray-rule"} & titles
+    finally:
+        for path in files:
+            path.unlink()
+        assert client.get("/rules/sync").status_code == 200
+        client.get("/rules/sync_success")  # consume the flashed messages
+
+
+def test_sync_without_opengrep_imports_unvalidated(client, db_context, monkeypatch) -> None:
+    """If opengrep can't run, the sync still imports the rules, with a warning that they
+    were not validated."""
+    import app.rules.util as rules_util
+    from app.rules.models import Rule
+
+    monkeypatch.setattr(rules_util, "OPENGREP", "/nonexistent/opengrep")
+    assert client.get("/rules/sync").status_code == 200
+    page = client.get("/rules/sync_success", follow_redirects=True).get_data(as_text=True)
+    assert "local_rules/: opengrep could not run, rules were not validated" in page
+    with db_context():
+        assert Rule.query.filter_by(title=SAMPLE_RULE_ID).count() >= 1

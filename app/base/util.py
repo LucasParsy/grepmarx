@@ -12,7 +12,8 @@ import shutil
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
-from flask import Flask
+from flask import Flask, flash
+from markupsafe import Markup
 from ldap3 import FIRST, ServerPool, Tls
 from sqlalchemy import and_, func
 
@@ -189,6 +190,14 @@ def ldap_config_dict():
     config["LDAP_GROUP_OBJECT_FILTER"] = ldap_config.group_object_filter
     config["LDAP_ADD_SERVER"] = False
     return config
+
+def flash_lines(title: str, lines: list[str], category: str = "warning", limit: int = 10) -> None:
+    """Flash a multi-line message"""
+    shown = [Markup.escape(line) for line in lines[:limit]]
+    if len(lines) > limit:
+        shown.append(Markup.escape(f"... and {len(lines) - limit} more (see the application log)"))
+    flash(Markup("<br>").join([Markup("<b>%s</b>") % title, *shown]), category)
+
 
 def print_form_erros(errors):
     ret = ""

@@ -17,6 +17,7 @@ from app.rules.models import Rule, RulePack, SupportedLanguage
 from app.rules.util import (
     comma_separated_to_list,
     save_rule_in_db,
+    validate_rules,
     validate_languages_rules,
     sync_db,
     add_new_rule,
@@ -42,8 +43,12 @@ def rules_list():
 @login_required
 def rules_sync():
     current_app.logger.info("Started rules sync")
-    sync_db(RULES_PATH)
+    problems = sync_db(RULES_PATH)
     current_app.logger.info("Finished rules sync")
+    if problems:
+        for problem in problems:
+            current_app.logger.warning("Rules sync: %s", problem)
+        util.flash_lines(f"Rules sync: {len(problems)} problem(s), affected rules were skipped", problems)
     return "done", 200
 
 
@@ -231,18 +236,27 @@ def rules_add():
     if "save-local-rule" in request.form:
         if rule_form.validate_on_submit():
             rule_path = add_new_rule(rule_form.name.data, rule_form.rule.data)
+            validation = validate_rules(rule_path)
             try:
-                imported = save_rule_in_db(rule_path)
-            except (KeyError, TypeError) as e:  # eg. a rule without "id" or "severity"
-                current_app.logger.warning("Invalid rule submitted: %r", e)
-                imported = 0
-            if imported > 0:
+                imported, problems = save_rule_in_db(rule_path, validation)
+            # Not validated (opengrep could not run) and unexpected content
+            except Exception as e:
+                current_app.logger.exception("Invalid rule submitted")
+                imported, problems = 0, [f"invalid rule ({e!r})"]
+            if imported > 0 and not problems:
                 db.session.commit()
                 flash("New rule has been successfully added.", "success")
+                if validation is None:
+                    flash("opengrep could not run: the rule was added without validation.", "error")
             else:
+                # Don't keep an invalid file (the form keeps its content so it can be fixed)
                 db.session.rollback()
                 os.remove(rule_path)
-                flash("No valid rule found: check the YAML syntax and the 'rules:' list.", "error")
+                current_app.logger.warning("Invalid rule submitted: %s", problems)
+                flash("The rule was not added, see the problems.", "error")
+                util.flash_lines(
+                    "Invalid rule", problems or ["no 'rules:' list with at least one rule found"]
+                )
         else:
             current_app.logger.warning(
                 "Invalid rule form entries: %s",
