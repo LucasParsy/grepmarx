@@ -53,11 +53,6 @@ def test_rule_pack_without_name_is_rejected(client, db_context) -> None:
         assert RulePack.query.count() == count
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known bug: /rules/add writes the rule file but never commits it to the "
-    "database (save_rule_in_db doesn't commit); the rule appears after the next rules sync",
-)
 def test_add_local_rule(client, workdir, db_context) -> None:
     from app.rules.models import Rule
 
@@ -74,3 +69,24 @@ def test_add_local_rule(client, workdir, db_context) -> None:
     assert (workdir / "data" / "rules" / "local_rules" / "my_rule.yml").is_file()
     with db_context():
         assert Rule.query.filter_by(title="my-rule").count() == 1
+
+
+@pytest.mark.parametrize(
+    "name, code",
+    [
+        ("broken yaml", "rules:\n  - id: [unclosed\n"),
+        ("no rules", "foo: bar\n"),
+        ("empty", "# only a comment\n"),
+        ("no severity", "rules:\n  - id: no-severity\n    languages: [python]\n    pattern: exec(...)\n"),
+    ],
+)
+def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: str) -> None:
+    """An invalid rule is refused with an error message, and its file is not kept."""
+    from app.rules.models import Rule
+
+    response = client.post("/rules/add", data={"save-local-rule": "1", "name": name, "rule": code})
+    assert response.status_code == 200
+    assert "No valid rule found" in response.get_data(as_text=True)
+    assert not (workdir / "data" / "rules" / "local_rules" / f"{name.replace(' ', '_')}.yml").exists()
+    with db_context():
+        assert Rule.query.filter_by(title="no-severity").count() == 0

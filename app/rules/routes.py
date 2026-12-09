@@ -231,8 +231,18 @@ def rules_add():
     if "save-local-rule" in request.form:
         if rule_form.validate_on_submit():
             rule_path = add_new_rule(rule_form.name.data, rule_form.rule.data)
-            save_rule_in_db(rule_path)
-            flash("New rule has been successfully added.", "success")
+            try:
+                imported = save_rule_in_db(rule_path)
+            except (KeyError, TypeError) as e:  # eg. a rule without "id" or "severity"
+                current_app.logger.warning("Invalid rule submitted: %r", e)
+                imported = 0
+            if imported > 0:
+                db.session.commit()
+                flash("New rule has been successfully added.", "success")
+            else:
+                db.session.rollback()
+                os.remove(rule_path)
+                flash("No valid rule found: check the YAML syntax and the 'rules:' list.", "error")
         else:
             current_app.logger.warning(
                 "Invalid rule form entries: %s",

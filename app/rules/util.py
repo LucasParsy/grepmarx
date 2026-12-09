@@ -72,7 +72,16 @@ def sync_db(rules_folder):
     db.session.commit()
 
 
-def save_rule_in_db(filename):
+def save_rule_in_db(filename: str) -> int:
+    """Add opengrep YAML rules in db.
+
+    Args:
+        filename (str): path of the rule file, under RULES_PATH
+
+    Returns:
+        int: number of rules imported (0 if invalid file)
+    """
+    imported = 0
     with open(filename, "r") as yml_stream:
         # Repository name is the folder name of the rule file
         file_path = filename.replace(RULES_PATH, "")
@@ -98,7 +107,7 @@ def save_rule_in_db(filename):
                 )
                 current_app.logger.debug(e)
                 yml_ok = False
-            if yml_ok:
+            if yml_ok and isinstance(yml_rules, dict):
                 category = ".".join(file_path.split(os.path.sep)[1:][:-1])
                 # Extract rules from the file, if any
                 if "rules" in yml_rules and file_path[-10:] != ".test.yaml":
@@ -164,7 +173,8 @@ def save_rule_in_db(filename):
                             "Rule imported in DB: %s",
                             repository + "/" + rule.category + "/" + rule.title,
                         )
-                        # db.session.commit()
+                        imported += 1
+    return imported
 
 
 def add_new_rule(name, code):
