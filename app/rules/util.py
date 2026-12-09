@@ -294,17 +294,41 @@ def save_rule_in_db(
     return imported, []
 
 
-def add_new_rule(name, code):
+def local_rule_path(name: str) -> str:
+    """normalized path of the local rule file """
+    return os.path.join(LOCAL_RULES_PATH, name.replace(" ", "_").lower() + ".yml")
+
+
+def local_rule_conflicts(name: str, code: str) -> list[str]:
+    """eorror on duplicate rule name or id"""
+    conflicts = []
+    base = local_rule_path(name)[: -len(".yml")]
+    for ext in RULE_EXTENSIONS:
+        if os.path.exists(base + ext):
+            conflicts.append(
+                f"a local rule file named '{os.path.basename(base + ext)}' already exists: "
+                "choose another name"
+            )
+    try:
+        content = safe_load(code)
+    except YAMLError:
+        return conflicts  # reported by the validation
+    rules = content.get("rules") if isinstance(content, dict) else None
+    ids = {r["id"] for r in rules or [] if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    if ids:
+        for rule in Rule.query.filter(Rule.repository_id.is_(None), Rule.title.in_(ids)):
+            conflicts.append(f"rule id '{rule.title}' is already used by local rule {rule.file_path}")
+    return conflicts
+
+
+def add_new_rule(name: str, code: str) -> str:
+    """Write a new local rule file and return its path"""
     # Make sure the local rule directory exists
-    if not os.path.exists(LOCAL_RULES_PATH):
-        os.mkdir(LOCAL_RULES_PATH)
-    # Normalize rule name for the file name
-    name = name.replace(" ", "_").lower()
-    rule_path = os.path.join(LOCAL_RULES_PATH, name + ".yml")
+    os.makedirs(LOCAL_RULES_PATH, exist_ok=True)
+    rule_path = local_rule_path(name)
     # Save the rule file
-    new_rule = open(rule_path, "w")
-    new_rule.write(code)
-    new_rule.close()
+    with open(rule_path, "x") as new_rule:
+        new_rule.write(code)
     return rule_path
 
 

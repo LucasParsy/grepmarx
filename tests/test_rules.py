@@ -217,3 +217,30 @@ def test_sync_without_opengrep_imports_unvalidated(client, db_context, monkeypat
     assert "local_rules/: opengrep could not run, rules were not validated" in page
     with db_context():
         assert Rule.query.filter_by(title=SAMPLE_RULE_ID).count() >= 1
+
+
+def test_add_local_rule_refuses_existing_name_or_id(client, workdir, db_context) -> None:
+    """/rules/add no longer overwrites a local rule with the same name, nor accepts a rule
+    id already used by another local rule (their copies in a project are named after the
+    id alone)."""
+    from app.rules.models import Rule
+
+    rule = ("rules:\n  - id: dup-rule\n    languages: [python]\n    message: m\n"
+            "    severity: INFO\n    pattern: exec(...)\n")
+    add = lambda name, code: client.post(  # noqa: E731
+        "/rules/add", data={"save-local-rule": "1", "name": name, "rule": code})
+    assert "successfully added" in add("Dup Rule", rule).get_data(as_text=True)
+    rule_file = workdir / "data" / "rules" / "local_rules" / "dup_rule.yml"
+    original = rule_file.read_text()
+
+    # Same name (normalized: "dup rule" -> dup_rule.yml), other content
+    page = add("dup rule", rule.replace("dup-rule", "other-id")).get_data(as_text=True)
+    assert "The rule was not added" in page and "dup_rule.yml" in page and "already exists" in page
+    assert rule_file.read_text() == original
+    # Other name, same rule id
+    page = add("dup rule 2", rule).get_data(as_text=True)
+    assert "already used by local rule local_rules/dup_rule.yml" in page
+    assert not (rule_file.parent / "dup_rule_2.yml").exists()
+    with db_context():
+        assert Rule.query.filter_by(title="dup-rule").count() == 1
+        assert Rule.query.filter_by(title="other-id").count() == 0

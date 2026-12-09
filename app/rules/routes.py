@@ -21,6 +21,7 @@ from app.rules.util import (
     validate_languages_rules,
     sync_db,
     add_new_rule,
+    local_rule_conflicts,
     get_languages_names,
 )
 
@@ -234,7 +235,16 @@ def rules_add():
     rule_form = RulesAddForm()
     # POST / Form submitted
     if "save-local-rule" in request.form:
-        if rule_form.validate_on_submit():
+        if not rule_form.validate_on_submit():
+            current_app.logger.warning(
+                "Invalid rule form entries: %s",
+                json.dumps(rule_form.errors),
+            )
+            flash(util.print_form_erros(rule_form.errors), "error")
+        elif conflicts := local_rule_conflicts(rule_form.name.data, rule_form.rule.data):
+            flash("The rule was not added, see the problems.", "error")
+            util.flash_lines("Rule name or id already in use", conflicts)
+        else:
             rule_path = add_new_rule(rule_form.name.data, rule_form.rule.data)
             validation = validate_rules(rule_path)
             try:
@@ -257,10 +267,4 @@ def rules_add():
                 util.flash_lines(
                     "Invalid rule", problems or ["no 'rules:' list with at least one rule found"]
                 )
-        else:
-            current_app.logger.warning(
-                "Invalid rule form entries: %s",
-                json.dumps(rule_form.errors),
-            )
-            flash(util.print_form_erros(rule_form.errors), "error")
     return render_template("add_rules.html", form=rule_form, user=current_user,)
