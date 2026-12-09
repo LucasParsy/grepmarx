@@ -108,14 +108,16 @@ def async_scan(self, analysis_id, scans, exports):
 
         # SCA scan: invoke depscan if scan selected
         if "SCA" in scans :
-            sca_result = sca_scan(analysis)
+            sca_result, sca_warnings = sca_scan(analysis)
+            warnings += sca_warnings
             progress(analysis, 60)
             load_sca_scan_results(analysis, sca_result)
             progress(analysis, 70)
 
         # Inspector scan: invoke ApplicationInspector if scan selected
         if "Appinspector" in scans :
-            inspector_result = inspector_scan(analysis)
+            inspector_result, inspector_warnings = inspector_scan(analysis)
+            warnings += inspector_warnings
             progress(analysis, 80)
             load_inspector_results(analysis, inspector_result)
 
@@ -568,7 +570,7 @@ def vulnerabilities_sorted_by_severity(analysis):
 ##
 
 
-def sca_scan(analysis: Analysis) -> list[dict]:
+def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:
     """Launch a depscan scan. SBOM (Software Bill OfMaterials) generated with cdxgen.
     `--no-install-deps` option for now (no transitive dependencies but no arbitrary code execution)
 
@@ -576,7 +578,8 @@ def sca_scan(analysis: Analysis) -> list[dict]:
         analysis (Analysis): corresponding analysis
 
     Returns:
-        list[dict]: one VDR (CycloneDX 1.6 JSON)
+        tuple[list[dict], list[str]]: one VDR (CycloneDX 1.6 JSON);
+        warnings for the user when depscan failed.
     """
     current_app.logger.info("[Analysis %i] Starting SCA scan (depscan)", analysis.id)
     source_path = os.path.join(
@@ -594,6 +597,7 @@ def sca_scan(analysis: Analysis) -> list[dict]:
     # Clean previous depscan results
     delete_sca_files(output_folder)
     env = depscan_environment()
+    warnings: list[str] = []
     current_app.logger.info(
         "[Analysis %i] Depscan execution (vdb: %s)", analysis.id, env["VDB_HOME"]
     )
@@ -626,13 +630,30 @@ def sca_scan(analysis: Analysis) -> list[dict]:
                 process.stdout,
                 process.stderr,
             )
+            warnings.append(
+                f"SCA (depscan): exited with code {process.returncode}, see the scan log: "
+                "dependency results are missing or incomplete."
+            )
         else:
             current_app.logger.info(process.stdout)
     # Other exceptions will be catched in async_scan()
     except subprocess.TimeoutExpired:
         current_app.logger.warning(
-            "Depscan scan was cancelled because exceeding defined timeout (%i seconds)",
+            "[Analysis %i] Depscan scan was cancelled because exceeding defined timeout (%i seconds)",
+            analysis.id,
             DEPSCAN_TIMEOUT,
+        )
+        warnings.append(
+            f"SCA (depscan): timed out after {DEPSCAN_TIMEOUT} seconds: dependency "
+            "results are missing or incomplete."
+        )
+    if not warnings and not glob(os.path.join(output_folder, "sbom-*.cdx.json")):
+        current_app.logger.error(
+            "[Analysis %i] Depscan wrote no SBOM in %s", analysis.id, output_folder
+        )
+        warnings.append(
+            "SCA (depscan): no SBOM was generated, see the scan log: dependency results "
+            "are missing."
         )
     # Return depscan JSON results as a list of dicts
     result = list()
@@ -645,7 +666,7 @@ def sca_scan(analysis: Analysis) -> list[dict]:
                 merge_sbom_properties(vdr, json.load(f))
         result.append(vdr)
     current_app.logger.info("[Analysis %i] SCA scan (depscan) finished", analysis.id)
-    return result
+    return result, warnings
 
 
 def depscan_environment() -> dict[str, str]:
@@ -875,13 +896,17 @@ def create_different_dep_dict(deps):
 ##
 
 
-def inspector_scan(analysis):
+def inspector_scan(analysis: Analysis) -> tuple[dict | str, list[str]]:
     """Microsoft Application Inspector is a software source code characterization tool
     that helps identify coding features of first or third party software components based
     on well-known library/API calls and is helpful in security and non-security use cases.
 
     Args:
-        project_id (Project): project.id
+        analysis (Analysis): corresponding analysis
+
+    Returns:
+        tuple[dict | str, list[str]]: the JSON report. ""  when none.
+        warnings when scan fails.
     """
     current_app.logger.info(
         "[Analysis %i] Starting Inspector scan (ApplicationInspector)", analysis.id
@@ -891,10 +916,13 @@ def inspector_scan(analysis):
     )
     cwd = os.getcwd()
     output_file = f"{cwd}/data/projects/{analysis.project.id}/{RESULT_FOLDER}/inspector_report.json"
-
+    # delete previous report
+    if os.path.exists(output_file):
+        os.remove(output_file)
+    failure = "see the scan log: detected features are missing."
     try:
         # Call to external binary: ApplicationInspector.CLI
-        result = subprocess.run(
+        process = subprocess.run(
             [
                 APPLICATION_INSPECTOR,
                 "analyze",
@@ -911,36 +939,49 @@ def inspector_scan(analysis):
             capture_output=True,
             text=True,
             timeout=APPLICATION_INSPECTOR_TIMEOUT,
-        ).stdout
-        current_app.logger.info(result)
+        )
+        current_app.logger.info(process.stdout)
+        if process.returncode != 0:
+            current_app.logger.warning(
+                "[Analysis %i] ApplicationInspector exited with code %i:\n%s",
+                analysis.id,
+                process.returncode,
+                process.stderr,
+            )
     # Other exceptions will be catched in async_scan()
     except subprocess.TimeoutExpired:
         current_app.logger.warning(
-            "ApplicationInspector scan was cancelled because exceeding defined timeout (%i seconds)",
+            "[Analysis %i] ApplicationInspector scan was cancelled because exceeding defined timeout (%i seconds)",
+            analysis.id,
             APPLICATION_INSPECTOR_TIMEOUT,
         )
-    if os.path.exists(output_file):
-        f = open(output_file)
-        try:
-            json_result = json.load(f)
-        except json.JSONDecodeError as e:
-            current_app.logger.error(
-                "[Analysis %i] Error when gathering results file for Application Inspector scan (file is probably empty)",
-                analysis.id,
-            )
-            return ""
-        f.close()
-    else:
+        # A killed run may have left a truncated report
+        if os.path.exists(output_file):
+            os.remove(output_file)
+        return "", [
+            f"Inspector (ApplicationInspector): timed out after "
+            f"{APPLICATION_INSPECTOR_TIMEOUT} seconds, {failure}"
+        ]
+    if not os.path.exists(output_file):
         current_app.logger.error(
             "[Analysis %i] Application Inspector output file not found: %s",
             analysis.id,
             output_file,
         )
-        return ""
+        return "", [f"Inspector (ApplicationInspector): no report was written, {failure}"]
+    try:
+        with open(output_file) as f:
+            json_result = json.load(f)
+    except json.JSONDecodeError:
+        current_app.logger.error(
+            "[Analysis %i] Error when gathering results file for Application Inspector scan (file is probably empty)",
+            analysis.id,
+        )
+        return "", [f"Inspector (ApplicationInspector): the report is unreadable, {failure}"]
     current_app.logger.info(
         "[Analysis %i] Inspector scan (ApplicationInspector) finished", analysis.id
     )
-    return json_result
+    return json_result, []
 
 
 def load_inspector_results(analysis, inspector_result):

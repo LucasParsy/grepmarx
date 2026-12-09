@@ -268,6 +268,57 @@ def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, work
     assert "The last scan is incomplete" not in client.get(f"/projects/{project_id}").get_data(as_text=True)
 
 
+@pytest.mark.parametrize(
+    "mode, expected",
+    [
+        ("exit", ["SCA (depscan): exited with code 2",
+                  "Inspector (ApplicationInspector): no report was written"]),
+        ("timeout", ["SCA (depscan): timed out after", "Inspector (ApplicationInspector): timed out after"]),
+        ("garbage", ["SCA (depscan): no SBOM was generated",
+                     "Inspector (ApplicationInspector): the report is unreadable"]),
+    ],
+)
+def test_scanner_failures_are_reported(client, rule_pack_id, create_project, workdir, db_context,
+                                       monkeypatch, mode: str, expected: list[str]) -> None:
+    """depscan / ApplicationInspector failures (fake runs) don't fail the scan, but are shown
+    as warnings, and a report left by a previous scan is not loaded instead."""
+    import app.analysis.util as util
+    from app import db
+    from app.projects.models import Project
+
+    project_id = create_project(f"failure-{mode}")
+    reports = workdir / "data" / "projects" / str(project_id) / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "inspector_report.json").write_text('{"metaData": {"detailedMatchList": []}}')  # stale
+    real_run = subprocess.run
+
+    def run(*args, **kwargs):
+        cmd = args[0] if args else kwargs["args"]
+        if cmd[0] not in (util.DEPSCAN, util.APPLICATION_INSPECTOR):
+            return real_run(*args, **kwargs)
+        if cmd[0] == util.APPLICATION_INSPECTOR and mode != "exit":
+            output = cmd[cmd.index("--output-file-path") + 1]
+            Path(output).write_text("{truncated")
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 2 if mode == "exit" else 0, "", "boom")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    response = client.post("/analysis/scans/launch", data={
+        "project_id": str(project_id), "rule_packs": [str(rule_pack_id)],
+        "scans": ["SCA", "Appinspector"]})
+    assert response.status_code == 302
+    with db_context():
+        project = db.session.get(Project, project_id)
+        assert project.status == 1, project.error_message  # finished, not failed
+        lines = project.error_message.splitlines()  # one warning per scanner, in scan order
+        assert len(lines) == 2 and all(line.startswith(p) for line, p in zip(lines, expected))
+        assert project.appinspector.match == []
+    if mode == "timeout":
+        assert not (reports / "inspector_report.json").exists()  # truncated report deleted
+    assert "The last scan is incomplete" in client.get(f"/projects/{project_id}").get_data(as_text=True)
+
+
 # --- exports ------------------------------------------------------------------
 
 
