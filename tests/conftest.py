@@ -11,7 +11,9 @@ and its first-run code empties ``data/projects`` and ``data/rules``):
   repository's ``app/``: like the repository root, where the application is meant to
   run from (tool paths such as ``app/third-party/...`` are relative to it);
 * the database is a throwaway one: an SQLite file in that directory (default), or a
-  PostgreSQL database created for the run and dropped afterwards (``--db postgres``);
+  PostgreSQL database created for the run and dropped afterwards (``--db postgres``).
+  Its schema is built by the Alembic migrations (``flask db upgrade``), like a real
+  install, so every run also exercises them;
 * celery tasks run inline (eager mode), so no worker is needed.
 
 The temporary directory is removed after a successful run and kept after a failure
@@ -185,11 +187,15 @@ def app():
     TESTING makes exceptions raised in views propagate to the test, with their traceback,
     instead of being turned into a 500 page.
     """
+    from flask_migrate import upgrade
+
     from app import celery, create_app, db
     from app.config import config_dict
 
     flask_app = create_app(config_dict["Debug"])
     flask_app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    with flask_app.app_context():
+        upgrade()
     celery.conf.task_always_eager = True
     celery.conf.task_eager_propagates = True
     yield flask_app

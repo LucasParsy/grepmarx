@@ -81,10 +81,6 @@ fi
 
 # Mode "all": migrations then app processes
 cd /opt/grepmarx
-if [ -z "$(as_user flask db current 2>/dev/null | grep -v INFO)" ]; then
-    as_user flask db stamp head
-else
-    as_user flask db upgrade
-fi
+as_user flask db upgrade   # creates the schema on an empty database
 ctl start app:*
 wait "$SUPERVISORD_PID"

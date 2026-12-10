@@ -4,6 +4,7 @@ Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+import os
 from importlib import import_module
 
 from celery import Celery
@@ -37,12 +38,13 @@ def register_blueprints(app):
         app.register_blueprint(module.blueprint)
 
 
-def configure_database(app):
-    with app.app_context():
-        db.create_all()
+# Alembic scripts, next to the app package
+MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), os.pardir, "migrations")
 
-    def initialize_database():
-        db.create_all()
+
+def configure_database(app: Flask) -> None:
+    """Set up the session teardown and Flask-Migrate."""
+    Migrate(app=app, db=db, directory=MIGRATIONS_DIR, compare_type=True)
 
     @app.teardown_request
     def shutdown_session(exception=None):
@@ -64,7 +66,6 @@ def create_app(config):
 
     # Configure DB
     configure_database(app)
-    Migrate(app=app, db=db, compare_type=True)
 
     return app
 

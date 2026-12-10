@@ -61,7 +61,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 78 passed, 1 skipped (network).
+- Expected today: 80 passed, 1 skipped (network).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
 - For changes that shouldn't alter output (upgrades, refactors):
@@ -121,9 +121,12 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   `PYDEVD_USE_SYS_MONITORING=0`. Keep it for any new launch configuration.
 - LDAP (flask-ldap3-login 1.x): settings live in `app.config`; `base/util.py`
   `configure_ldap()` reloads them from the database at each LDAP login.
-- Migrations: fresh installs use `db.create_all()` + `flask db stamp head`
-  (`entrypoint.sh`, `services.sh`); the migration chain can't build a database from
-  empty. Write an Alembic migration for every schema change.
+- Migrations: the schema comes only from Alembic (`flask db upgrade`: entrypoints,
+  devcontainer `postStartCommand`, test fixture); never `create_all()`. Every schema
+  change needs a migration (`flask db migrate`, then review it): `tests/test_migrations.py`
+  fails when models and migrations differ. The chain starts at `0001_baseline`; databases
+  from the original project's revisions aren't upgraded. Never use the ORM models in a
+  migration (they describe the latest schema): use `op`/`sa.table()`.
 - A scanner failure doesn't fail the scan: opengrep timeouts, depscan errors/timeouts/no
   SBOM and AppInspector timeouts/missing report become warnings in
   `Project.error_message` on a *finished* project (yellow "Done" badge, dashboard

@@ -27,7 +27,8 @@
     },
     // Keep the venv in sync with the workspace's requirements (they change during upgrades)
     "postCreateCommand": "pip install -q -r requirements-pgsql.txt -r requirements-dev.txt",
-    "postStartCommand": "grepmarx-services services",
+    // Schema created / upgraded by the Alembic migrations
+    "postStartCommand": "grepmarx-services services && flask db upgrade",
     "forwardPorts": [5000],
     "portsAttributes": {
         "5000": { "label": "grepmarx" }

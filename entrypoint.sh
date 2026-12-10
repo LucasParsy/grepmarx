@@ -2,11 +2,7 @@
 
 export FLASK_APP=run.py
 
-if [ -z "$(flask db current 2>/dev/null | grep -v INFO)" ]
-    then
-        flask db stamp head
-    else
-        flask db upgrade
-fi
+# Creates the schema on an empty database, upgrades it otherwise.
+flask db upgrade
 
 /usr/bin/supervisord

@@ -79,6 +79,20 @@ $ supervisord -c supervisord.conf
 
 Visit `http://localhost:8001` in your browser. The app should be up & running.
 
+## Upgrading from the original project
+
+This fork restarted the database migration history: 
+If the database was at the last version of the original project (revision `79bd193662ac`, check with
+`flask db current`), do:
+
+```bash
+$ flask db stamp --purge head
+$ # with docker-compose:
+$ sudo docker-compose run --rm --entrypoint "flask db stamp --purge head" grepmarx
+```
+
+Older databases (any other revision) can't be upgraded: start from an empty database.
+
 ## Add rule repositories
 
 In order to run a scan you will need to manually add at least one entry in `Administration/Repository`. Here are a few examples of Semgrep/Opengrep rule repositories which can be used:
@@ -166,6 +180,15 @@ $ export FLASK_APP=run.py
 $ # Set up the DEBUG environment
 $ # export FLASK_ENV=development
 ```
+
+> Create the database schema (and upgrade it after each update of grepmarx)
+
+```bash
+$ flask db upgrade
+```
+
+Coming from the original Orange Cyberdefense grepmarx? See [Upgrading from the original
+project](#upgrading-from-the-original-project).
 
 > Start the celery worker process
 

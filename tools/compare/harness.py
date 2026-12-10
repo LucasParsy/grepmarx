@@ -47,6 +47,14 @@ ZIP = zbuf.getvalue()
 from run import app  # noqa: E402
 from app import celery, db  # noqa: E402
 
+# Build the schema with the migrations, unless the compared revision's create_app() already
+# created it (older revisions call db.create_all()).
+with app.app_context():
+    if not db.inspect(db.engine).get_table_names():
+        from flask_migrate import upgrade
+
+        upgrade()
+
 app.config["WTF_CSRF_ENABLED"] = False
 app.config["TESTING"] = False  # keep real error handling (500 pages)
 app.config["PROPAGATE_EXCEPTIONS"] = False
