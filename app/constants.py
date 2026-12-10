@@ -4,6 +4,7 @@ Copyright (c) 2021 - present Orange Cyberdefense
 """
 
 import os
+import shutil
 
 # User / authentication constants
 
@@ -21,12 +22,12 @@ SCAN_LOGS_FOLDER = "logs"
 SCAN_EXPORTS_FOLDER = "reports"
 DEPSCAN = "depscan"
 # Tool paths can be overridden through environment variables (eg. in the Alpine image,
-# where the vendored glibc binaries cannot run)
+# where the vendored glibc AppInspector launcher cannot run)
 APPLICATION_INSPECTOR = os.environ.get(
     "GREPMARX_APPLICATION_INSPECTOR",
     "app/third-party/app-inspector/ApplicationInspector_linux_1.9.32/ApplicationInspector.CLI",
 )
-OPENGREP = os.environ.get("GREPMARX_OPENGREP", "app/third-party/opengrep/opengrep_manylinux_x86")
+OPENGREP = os.environ.get("GREPMARX_OPENGREP") or shutil.which("opengrep") or "opengrep"
 OPENGREP_MAX_FILES = 10000
 OPENGREP_TIMEOUT = 3600 # 1 hour
 OPENGREP_VALIDATE_TIMEOUT = 300 # 5 minutes, rule validation (one call per rule repository)

@@ -41,9 +41,11 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
   logs to `data/projects/<project id>/logs/<analysis id>.log`. Queued tasks:
   `redis-cli llen scans`.
 - Env: `DATABASE_URL=postgresql+psycopg2:///grepmarx?host=/var/lib/grepmarx/run`,
-  `GREPMARX_OPENGREP` / `GREPMARX_APPLICATION_INSPECTOR` point to wrappers (the vendored
-  opengrep 1.10 and AppInspector launcher are glibc-only); the `appinspector` wrapper
-  resolves the .dll relative to the current directory, so run the app from the repo root.
+  `GREPMARX_OPENGREP=/usr/local/bin/opengrep` (opengrep is not vendored: both Dockerfiles
+  download a pinned, sha256-checked 2.x release, keep them in sync; native installs use
+  the one in the `PATH`), `GREPMARX_APPLICATION_INSPECTOR` points to a wrapper (the vendored
+  AppInspector launcher is glibc-only) that resolves the .dll relative to the current
+  directory, so run the app from the repo root.
 - The supervisord `app:web` / `app:worker` programs are for the `app` image only
   (`/opt/grepmarx` doesn't exist in the devcontainer).
 
@@ -59,7 +61,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 79 passed, 1 skipped (network).
+- Expected today: 78 passed, 1 skipped (network).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
 - For changes that shouldn't alter output (upgrades, refactors):

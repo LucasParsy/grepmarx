@@ -124,6 +124,9 @@ $ # pip install -r requirements-pgsql.txt
 > Install additionnal requirements
 
 ```bash
+# Opengrep (SAST engine): statically linked binary from the GitHub releases (opengrep_linux_aarch64 on ARM)
+$ sudo curl -fsSL -o /usr/local/bin/opengrep https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86
+$ sudo chmod 755 /usr/local/bin/opengrep
 # Dependency scan requirements (cdxgen)
 $ sudo apt install -y npm openjdk-21-jdk maven gradle golang composer
 $ sudo npm install -g @cyclonedx/cdxgen@12.9.3

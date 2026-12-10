@@ -16,7 +16,8 @@ FROM python:${PYTHON_VERSION}-alpine${ALPINE_VERSION} AS base
 
 ARG TARGETARCH
 ARG OPENGREP_VERSION=v2.1.0
-# sha256 of the release assets (no checksum file is published; signatures are .sig/.cert for cosign)
+# sha256 of the release assets (no checksum file is published; signatures are .sig/.cert for cosign);
+# keep version and checksums in sync with the main Dockerfile
 ARG OPENGREP_SHA256_AMD64=d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974
 ARG OPENGREP_SHA256_ARM64=3abfc87d66f208efd143a1b408d489af934cea7d9968ab1f37dca001f9886092
 ARG CDXGEN_VERSION=12.9.3
