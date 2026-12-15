@@ -86,12 +86,18 @@ If the database was at the last version of the original project (revision `79bd1
 `flask db current`), do:
 
 ```bash
-$ flask db stamp --purge head
+$ flask db stamp --purge 0001_baseline
 $ # with docker-compose:
-$ sudo docker-compose run --rm --entrypoint "flask db stamp --purge head" grepmarx
+$ sudo docker-compose run --rm --entrypoint "flask db stamp --purge 0001_baseline" grepmarx
 ```
 
-Older databases (any other revision) can't be upgraded: start from an empty database.
+then start grepmarx as usual (it runs `flask db upgrade`). Older databases (any other revision) can't
+be upgraded: start from an empty database.
+
+Existing projects, scans and findings are kept. The upgrade also moves each project's files under
+`data/projects/` to the layout of this fork (one folder per snapshot and per analysis), so run
+`flask db upgrade` from grepmarx's folder, as the Docker entrypoint does: from another folder, the
+files are not found and a warning is logged.
 
 ## Add rule repositories
 

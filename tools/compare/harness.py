@@ -251,7 +251,12 @@ def project_and_scan():
     get("logs", f"/projects/{pid}/download_analysis_logs")
     get("projects2", "/projects")
     get("dashboard2", "/dashboard")
-    reports = sorted(os.listdir(f"data/projects/{pid}/reports"))
+    # Reports folder: per analysis (data/projects/<p>/snapshots/<s>/analyses/<a>/reports), or
+    # per project (data/projects/<p>/reports) in older revisions
+    import glob
+    reports_dir = (glob.glob(f"data/projects/{pid}/snapshots/*/analyses/*/reports")
+                   or [f"data/projects/{pid}/reports"])[0]
+    reports = sorted(os.listdir(reports_dir))
     print("reports:", reports)
     log.append({"name": "reports", "files": reports})
 

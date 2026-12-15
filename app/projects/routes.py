@@ -6,10 +6,8 @@ Copyright (c) 2021 - present Orange Cyberdefense
 from datetime import datetime
 import json
 import os
-import pathlib
 import glob
 
-from zipfile import BadZipFile, ZipFile
 
 from flask import (
     current_app,
@@ -21,28 +19,19 @@ from flask import (
     request,
 )
 from flask_login import current_user, login_required
-from werkzeug.utils import secure_filename
 from wtforms import SelectChoice
 
 from app import db
-from app.constants import (
-    EXTRACT_FOLDER_NAME,
-    LANGUAGES_DEVICONS,
-    PROJECTS_SRC_PATH,
-    SCAN_LOGS_FOLDER,
-    SCAN_EXPORTS_FOLDER,
-)
+from app.constants import LANGUAGES_DEVICONS
 from app.base import util
 from app.projects import blueprint
 from app.projects.forms import ProjectForm, XLSExportForm
 from app.projects.models import Project
 from app.projects.util import (
-    check_zipfile,
-    count_lines,
+    add_snapshot,
     generate_xls,
     has_access,
     remove_project,
-    sha256sum,
     top_supported_language_lines_counts,
     duration_format,
     format_metric_prefix,
@@ -109,7 +98,9 @@ def projects_dashboard(project_id):
             )
         )
     # Get the 5 first inspector matches (none when the scan didn't include AppInspector)
-    features = project.appinspector.match[0:5] if project.appinspector else []
+    analysis = project.latest_analysis
+    appinspector = analysis.appinspector if analysis else None
+    features = appinspector.match[0:5] if appinspector else []
     return render_template(
         "project_dashboard.html",
         project=project,
@@ -117,6 +108,7 @@ def projects_dashboard(project_id):
         top_supported_language_lines_counts=top_supported_language_lines_counts,
         lang_icons=LANGUAGES_DEVICONS,
         features=features,
+        appinspector=appinspector,
         segment="projects",
         form=form,
     )
@@ -139,8 +131,8 @@ def projects_progress(project_id):
     if not has_access(current_user, project):
         return render_template("403.html"), 403
     # Calculate current analysis progress in %
-    progress = project.analysis.progress
-    delta = datetime.now() - project.analysis.progress_updated_on
+    progress = project.latest_analysis.progress
+    delta = datetime.now() - project.latest_analysis.progress_updated_on
     if progress < 100 and progress > -1:
         progress = int(progress + delta.seconds / 60)
         if progress > 100:
@@ -175,44 +167,14 @@ def projects_create():
     # Form is valid
     if project_form.validate_on_submit():
         # Create a new project
-        project_name = project_form.name.data
-        file = project_form.source_archive.data
-        project = Project(
-            name=project_name,
-            creator=current_user,
-            archive_filename=secure_filename(file.filename),
-        )
-        # Store the new project in db
+        project = Project(name=project_form.name.data, creator=current_user)
         db.session.add(project)
         db.session.commit()
-        # Store the archive on disk
-        if not os.path.isdir(PROJECTS_SRC_PATH):
-            pathlib.Path(PROJECTS_SRC_PATH).mkdir(parents=True, exist_ok=True)
-        project_path = os.path.join(PROJECTS_SRC_PATH, str(project.id))
-        os.mkdir(project_path)
-        archive_path = os.path.join(project_path, secure_filename(file.filename))
-        file.save(archive_path)
-        # Check if the provided archive is valid
-        error, msg = check_zipfile(archive_path)
-        if error:
-            current_app.logger.warning(
-                "Invalid archive file uploaded (archive path was '%s')", archive_path
-            )
+        # The uploaded archive becomes the project's first snapshot
+        snapshot, msg = add_snapshot(project, project_form.source_archive.data, current_user)
+        if snapshot is None:
             remove_project(project)
             return msg, 403
-        # Extract archive on disk
-        project.archive_sha256sum = sha256sum(archive_path)
-        source_path = os.path.join(project_path, EXTRACT_FOLDER_NAME)
-        with ZipFile(archive_path, "r") as zip_ref:
-            try:
-                zip_ref.extractall(source_path)
-            except BadZipFile as e:
-                current_app.logger.error("Bad zip file: %s", str(e))
-                remove_project(project)
-                return "Bad zip file", 403
-        # Count lines of code and save project
-        count_lines(project)
-        db.session.commit()
         current_app.logger.info("New project created (project.id=%i)", project.id)
         # Add the project to the selected team
         Selected_team = Team.query.filter_by(name=project_form.team.data).first()
@@ -251,8 +213,9 @@ def download_sources(project_id):
     # Check if the user has access to the project
     if not has_access(current_user, project):
         return render_template("403.html"), 403
-    # Path to the source archive file
-    source_archive = os.path.join(os.getcwd(), PROJECTS_SRC_PATH, str(project.id), project.archive_filename)
+    # Path to the source archive file of the latest snapshot
+    snapshot = project.latest_snapshot
+    source_archive = os.path.abspath(snapshot.archive_path) if snapshot else ""
     if not os.path.isfile(source_archive):
         flash("Source code archive not found for this project.", "error")
         return redirect(url_for("projects_blueprint.projects_list"))
@@ -266,8 +229,9 @@ def download_analysis_logs(project_id):
     # Check if the user has access to the project
     if not has_access(current_user, project):
         return render_template("403.html"), 403
-    # Path to the log file
-    log_file = os.path.join(os.getcwd(), PROJECTS_SRC_PATH, str(project.id), SCAN_LOGS_FOLDER, str(project.analysis.id) + ".log")
+    # Path to the log file of the latest analysis
+    analysis = project.latest_analysis
+    log_file = os.path.abspath(analysis.log_path) if analysis else ""
     if not os.path.isfile(log_file):
         flash("No log file found for this project.", "error")
         return redirect(url_for("projects_blueprint.projects_list"))
@@ -285,11 +249,10 @@ def download_analysis_sarif_export(project_id):
     merged_files = []
     version = None
     schema = None
-    # Create the file path
-    export_file_path = os.path.join(os.getcwd(), PROJECTS_SRC_PATH, str(project.id), SCAN_EXPORTS_FOLDER)
-    # if there is no file return the good message and url
-
-    file_paths = glob.glob(export_file_path + "/sast_report_*.sarif")
+    # SARIF reports of the latest analysis
+    analysis = project.latest_analysis
+    export_file_path = os.path.abspath(analysis.reports_path) if analysis else ""
+    file_paths = glob.glob(export_file_path + "/sast_report_*.sarif") if analysis else None
 
     if file_paths == None :
         flash("No sarif export files found for this project.", "error")
@@ -309,7 +272,7 @@ def download_analysis_sarif_export(project_id):
         "$schema": schema,
         "runs": merged_files,
     }
-    merge_path = os.path.join(os.getcwd(), PROJECTS_SRC_PATH, str(project.id), SCAN_EXPORTS_FOLDER, "merged_sast_report.sarif")
+    merge_path = os.path.join(export_file_path, "merged_sast_report.sarif")
     with open(merge_path, 'w', encoding='utf-8') as f:
         json.dump(merged_sarif, f, indent=2)
     

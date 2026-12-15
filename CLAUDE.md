@@ -38,7 +38,7 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
   "Grepmarx Debug" (Flask + Celery). Scans go to the `scans` queue (celery
   `task_routes` in `app/config.py`): a worker started without `-Q scans` never picks
   them up, and scans stay "pending". Worker logs go to its terminal; each scan also
-  logs to `data/projects/<project id>/logs/<analysis id>.log`. Queued tasks:
+  logs to `data/projects/<project>/snapshots/<snapshot>/analyses/<analysis>/scan.log`. Queued tasks:
   `redis-cli llen scans`.
 - Env: `DATABASE_URL=postgresql+psycopg2:///grepmarx?host=/var/lib/grepmarx/run`,
   `GREPMARX_OPENGREP=/usr/local/bin/opengrep` (opengrep is not vendored: both Dockerfiles
@@ -61,7 +61,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 80 passed, 1 skipped (network).
+- Expected today: 81 passed, 1 skipped (network).
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
 - For changes that shouldn't alter output (upgrades, refactors):
@@ -82,6 +82,13 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 
 - **Never run the app against an empty database from the repo root**: the first-run code
   (`base/routes.py`, no user yet) empties `data/projects` and `data/rules`. Use a copy.
+- Data model: `Project` 1–n `Snapshot` (one upload: archive, extracted sources, lines
+  count) 1–n `Analysis` (one scan run: status, warnings in `error_message`, findings,
+  dependencies, AppInspector result). Files: `data/projects/<p>/snapshots/<s>/` (archive,
+  `extract/`) and its `analyses/<a>/` (`reports/`, `rules/`, `exports/`, `scan.log`); use the
+  `path` properties of the models, never rebuild these paths. Pages showing one result use
+  `Project.latest_snapshot` / `latest_analysis`; `Project.status` / `error_message` are
+  those of the latest analysis.
 - Project status: `STATUS_FINISHED = 1`, `STATUS_ANALYZING = 2`. Unauthenticated
   requests get a 403 page, not a redirect. `User.role` is a string ("0"/"1").
 - PostgreSQL: keep **psycopg2** and name it in URLs (`postgresql+psycopg2://`).
@@ -126,7 +133,9 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   change needs a migration (`flask db migrate`, then review it): `tests/test_migrations.py`
   fails when models and migrations differ. The chain starts at `0001_baseline`; databases
   from the original project's revisions aren't upgraded. Never use the ORM models in a
-  migration (they describe the latest schema): use `op`/`sa.table()`.
+  migration (they describe the latest schema): use `op`/`sa.table()`/SQL. Migrations keep
+  existing data and may move files under `data/` (paths relative to the cwd, as
+  `0002_snapshots` does).
 - A scanner failure doesn't fail the scan: opengrep timeouts, depscan errors/timeouts/no
   SBOM and AppInspector timeouts/missing report become warnings in
   `Project.error_message` on a *finished* project (yellow "Done" badge, dashboard

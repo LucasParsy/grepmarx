@@ -78,7 +78,7 @@ SAMPLE_VDR: dict = {
 SAMPLE_SBOM: dict = {
     "components": [
         {"bom-ref": LODASH, "properties": [
-            {"name": "SrcFile", "value": "/srv/data/projects/7/extract/web/package-lock.json"},
+            {"name": "SrcFile", "value": "/srv/data/projects/7/snapshots/3/extract/web/package-lock.json"},
             {"name": "ResolvedUrl", "value": "https://registry.npmjs.org/lodash/-/lodash-4.17.4.tgz"},
         ]},
         {"bom-ref": BABEL, "properties": [{"name": "SrcFile", "value": "package-lock.json"}]},
@@ -94,7 +94,8 @@ def loaded(app) -> dict:
 
     vdr = copy.deepcopy(SAMPLE_VDR)
     merge_sbom_properties(vdr, SAMPLE_SBOM)
-    analysis = SimpleNamespace(id=0, project=SimpleNamespace(id=7), vulnerable_dependencies=None)
+    snapshot = SimpleNamespace(extract_path="data/projects/7/snapshots/3/extract")
+    analysis = SimpleNamespace(id=0, snapshot=snapshot, vulnerable_dependencies=None)
     with app.app_context():
         load_sca_scan_results(analysis, [vdr])
     return {dep.common_id: dep for dep in analysis.vulnerable_dependencies}
@@ -193,7 +194,6 @@ def sca_project(app, client, rule_pack_id, create_project, db_context) -> dict[s
     if not vdb_home:
         pytest.skip("no vulnerability database: set VDB_HOME (see the module docstring)")
     from app import db
-    from app.analysis.models import Analysis
     from app.constants import STATUS_FINISHED
     from app.projects.models import Project
 
@@ -216,14 +216,18 @@ def sca_project(app, client, rule_pack_id, create_project, db_context) -> dict[s
     with db_context():
         project = db.session.get(Project, project_id)
         assert project.status == STATUS_FINISHED, project.error_message
-        analysis_id = Analysis.query.filter_by(project_id=project_id).one().id
+        analysis_id = project.latest_analysis.id
     return {"project_id": project_id, "analysis_id": analysis_id}
 
 
 def test_sca_scan_finds_flask_vulnerability(sca_project, workdir, db_context) -> None:
-    from app.analysis.models import VulnerableDependency
+    from app import db
+    from app.analysis.models import Analysis, VulnerableDependency
 
-    reports = workdir / "data" / "projects" / str(sca_project["project_id"]) / "reports"
+    with db_context():
+        analysis = db.session.get(Analysis, sca_project["analysis_id"])
+        reports = workdir / analysis.reports_path
+        extract = workdir / analysis.snapshot.extract_path
     assert list(reports.glob("sbom-*.vdr.json")), "no VDR written: see the scan log"
     with db_context():
         deps = VulnerableDependency.query.filter_by(analysis_id=sca_project["analysis_id"]).all()
@@ -236,7 +240,7 @@ def test_sca_scan_finds_flask_vulnerability(sca_project, workdir, db_context) ->
         # Only the uploaded project's packages: no grepmarx dependency picked up from
         # the running virtualenv, nothing installed (no transitive dependencies)
         assert {dep.pkg_name for dep in deps} == {"flask"}
-    extract = workdir / "data" / "projects" / str(sca_project["project_id"]) / "extract"
+    assert (extract / "requirements.txt").is_file()
     assert not (extract / "node_modules").exists()
 
 

@@ -47,7 +47,7 @@
                     <div class="info-box-content">
                         <span class="info-box-text">Archive name</span>
                         <span class="info-box-number">
-                            {{ project.archive_filename }}
+                            {{ project.latest_snapshot.archive_filename }}
                         </span>
                     </div>
                 </div>
@@ -60,7 +60,7 @@
                     <div class="info-box-content">
                         <span class="info-box-text">Files</span>
                         <span class="info-box-number">
-                            {{ project.project_lines_count.total_file_count }}
+                            {{ project.latest_snapshot.lines_count.total_file_count }}
                         </span>
                     </div>
                 </div>
@@ -75,7 +75,7 @@
                     </span>
                     <div class="info-box-content">
                         <span class="info-box-text">Lines of code</span>
-                        <span class="info-box-number">{{ project.project_lines_count.total_code_count }}</span>
+                        <span class="info-box-number">{{ project.latest_snapshot.lines_count.total_code_count }}</span>
                     </div>
                 </div>
             </div>
@@ -86,7 +86,7 @@
                     </span>
                     <div class="info-box-content">
                         <span class="info-box-text">Lines of comment</span>
-                        <span class="info-box-number">{{ project.project_lines_count.total_comment_count }}</span>
+                        <span class="info-box-number">{{ project.latest_snapshot.lines_count.total_comment_count }}</span>
                     </div>
                 </div>
             </div>
@@ -215,14 +215,14 @@
 <script type="text/javascript">
 
     var data_labels = [
-        {% for c_top10 in top_language_lines_counts(project.project_lines_count, 10) %}
+        {% for c_top10 in top_language_lines_counts(project.latest_snapshot.lines_count, 10) %}
         "{{ c_top10.language }}",
         {% endfor %}
     ];
 
     var data_values = [
-        {% for c_top10 in top_language_lines_counts(project.project_lines_count, 10) %}
-        {{ (c_top10.code_count / project.project_lines_count.total_code_count * 100) | round | int }},
+        {% for c_top10 in top_language_lines_counts(project.latest_snapshot.lines_count, 10) %}
+        {{ (c_top10.code_count / project.latest_snapshot.lines_count.total_code_count * 100) | round | int }},
         {% endfor %}
     ];
 

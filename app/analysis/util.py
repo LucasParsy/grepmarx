@@ -42,12 +42,11 @@ from app.constants import (
     DEPSCAN,
     DEPSCAN_DEFAULT_VDB_HOME,
     DEPSCAN_TIMEOUT,
-    RESULT_FOLDER,
     EXTRACT_FOLDER_NAME,
     PROJECTS_SRC_PATH,
     RULE_EXTENSIONS,
     RULES_PATH,
-    SCAN_LOGS_FOLDER,
+    SNAPSHOTS_FOLDER,
     OPENGREP,
     OPENGREP_MAX_FILES,
     OPENGREP_TIMEOUT,
@@ -88,7 +87,7 @@ def async_scan(self, analysis_id, scans, exports):
     # Status in now Analysing
     analysis.started_on = datetime.now()
     analysis.task_id = self.request.id
-    analysis.project.error_message = None
+    analysis.error_message = None
     db.session.commit()
     current_app.logger.info(
         "[Analysis %i] New analysis started for project '%s' (project id=%i)",
@@ -123,9 +122,9 @@ def async_scan(self, analysis_id, scans, exports):
             load_inspector_results(analysis, inspector_result)
 
         progress(analysis, 100)
-        analysis.project.status = STATUS_FINISHED
+        analysis.status = STATUS_FINISHED
         if warnings:
-            analysis.project.error_message = "\n".join(warnings)
+            analysis.error_message = "\n".join(warnings)
     except Exception as e:
         current_app.logger.exception(
             "[Analysis %i] Error while scanning project '%s' (project id=%i)",
@@ -133,16 +132,16 @@ def async_scan(self, analysis_id, scans, exports):
             analysis.project.name,
             analysis.project.id,
         )
-        analysis.project.error_message = repr(e) + "\nCheck scan logs for more details"
+        analysis.error_message = repr(e) + "\nCheck scan logs for more details"
         progress(analysis, 100)
-        analysis.project.status = STATUS_ERROR
+        analysis.status = STATUS_ERROR
 
     # Done
     analysis.finished_on = datetime.now()
     analysis.task_id = ""
     # Update project properties
-    analysis.project.occurences_count = count_occurences(analysis.project)
-    analysis.project.risk_level = calculate_risk_level(analysis.project)
+    analysis.project.occurences_count = count_occurences(analysis)
+    analysis.project.risk_level = calculate_risk_level(analysis)
     db.session.commit()
     current_app.logger.info(
         "[Analysis %i] Analysis ended for project '%s' (project id=%i)",
@@ -154,7 +153,7 @@ def async_scan(self, analysis_id, scans, exports):
 def stop_analysis(analysis):
     task_id = analysis.task_id
     celery.control.revoke(task_id, terminate=True, signal="SIGKILL")
-    analysis.project.status = STATUS_ABORTED
+    analysis.status = STATUS_ABORTED
     analysis.task_id = ""
     db.session.commit()
     current_app.logger.info(
@@ -216,9 +215,7 @@ def sast_scan(
         list[str]: warnings for the user, eg. chunks that timed out.
     """
     current_app.logger.info("[Analysis %i] Starting SAST scan (opengrep)", analysis.id)
-    reports_path = os.path.join(
-        PROJECTS_SRC_PATH, str(analysis.project.id), RESULT_FOLDER
-    )
+    reports_path = analysis.reports_path
     os.makedirs(reports_path, exist_ok=True)
     # Remove reports from a previous scan, which may have had more chunks
     for old_report in glob(os.path.join(reports_path, "sast_report_*")):
@@ -407,7 +404,10 @@ def load_occurence(sast_result):
     Returns:
         Occurence: fully populated occurence
     """
-    pattern = PROJECTS_SRC_PATH + r"[\/]?\d+[\/]" + EXTRACT_FOLDER_NAME + "[\\/]?"
+    pattern = (
+        PROJECTS_SRC_PATH + r"[\/]?\d+[\/]" + SNAPSHOTS_FOLDER + r"[\/]\d+[\/]"
+        + EXTRACT_FOLDER_NAME + "[\\/]?"
+    )
     clean_path = re.sub(pattern, "", sast_result["path"])
     occurence = Occurence(
         file_path=clean_path, match_string=sast_result["extra"]["lines"]
@@ -475,14 +475,10 @@ def generate_opengrep_options(analysis):
     """
     current_app.logger.info("[Analysis %i] Setting up opengrep options", analysis.id)
     # Define the scan path
-    scan_path = os.path.join(
-        PROJECTS_SRC_PATH, str(analysis.project.id), EXTRACT_FOLDER_NAME
-    )
+    scan_path = analysis.snapshot.extract_path
     current_app.logger.info("[Analysis %i] Scan path: %s", analysis.id, scan_path)
     # Define rules path
-    project_rules_path = os.path.join(
-        PROJECTS_SRC_PATH, str(analysis.project.id), "rules"
-    )
+    project_rules_path = analysis.rules_path
     current_app.logger.info(
         "[Analysis %i] Rules path: %s", analysis.id, project_rules_path
     )
@@ -506,15 +502,15 @@ def generate_opengrep_options(analysis):
 
 
 def import_rules(analysis, rule_folder):
-    """Copy all YML files corresponding to rules of an analysis' rule packs into a (project) folder.
+    """Copy all YML files corresponding to rules of an analysis' rule packs into a folder.
 
     Args:
-        analysis (Analysis): analysis object of the project in whose folder rules should be imported
-        rule_folder (str): destination folder (usually data/projects/<project_id>/rules/)
+        analysis (Analysis): analysis whose rule packs' rules are copied
+        rule_folder (str): destination folder (usually analysis.rules_path), created if needed
     """
     if os.path.isdir(rule_folder):
         rmtree(rule_folder)
-    os.mkdir(rule_folder)
+    os.makedirs(rule_folder)
     for c_rule_pack in analysis.rule_packs:
         for c_rule in c_rule_pack.rules:
             src = os.path.join(RULES_PATH, c_rule.file_path)
@@ -601,15 +597,11 @@ def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:
         warnings for the user when depscan failed.
     """
     current_app.logger.info("[Analysis %i] Starting SCA scan (depscan)", analysis.id)
-    source_path = os.path.join(
-        os.getcwd(), PROJECTS_SRC_PATH, str(analysis.project.id), EXTRACT_FOLDER_NAME
-    )
+    source_path = os.path.abspath(analysis.snapshot.extract_path)
     current_app.logger.info(
         "[Analysis %i] Depscan source path: %s", analysis.id, source_path
     )
-    output_folder = os.path.join(
-        os.getcwd(), PROJECTS_SRC_PATH, str(analysis.project.id), RESULT_FOLDER
-    )
+    output_folder = os.path.abspath(analysis.reports_path)
     current_app.logger.info(
         "[Analysis %i] Depscan output folder: %s", analysis.id, output_folder
     )
@@ -755,7 +747,7 @@ def load_sca_scan_results(analysis: Analysis, dict_sca_results: list[dict]) -> N
         "[Analysis %i] Loading depscan results in database", analysis.id
     )
     # Prepare regex pattern to remove absolute path from filenames
-    pattern = f".*/{PROJECTS_SRC_PATH}{analysis.project.id}/{EXTRACT_FOLDER_NAME}/"
+    pattern = f".*/{re.escape(analysis.snapshot.extract_path)}/"
     for sca_results in dict_sca_results:
         vulnerabilities = sca_results.get("vulnerabilities", [])
         current_app.logger.info(
@@ -930,11 +922,8 @@ def inspector_scan(analysis: Analysis) -> tuple[dict | str, list[str]]:
     current_app.logger.info(
         "[Analysis %i] Starting Inspector scan (ApplicationInspector)", analysis.id
     )
-    source_path = os.path.join(
-        PROJECTS_SRC_PATH, str(analysis.project.id), EXTRACT_FOLDER_NAME
-    )
-    cwd = os.getcwd()
-    output_file = f"{cwd}/data/projects/{analysis.project.id}/{RESULT_FOLDER}/inspector_report.json"
+    source_path = analysis.snapshot.extract_path
+    output_file = os.path.join(os.path.abspath(analysis.reports_path), "inspector_report.json")
     # delete previous report
     if os.path.exists(output_file):
         os.remove(output_file)
@@ -1015,7 +1004,7 @@ def load_inspector_results(analysis, inspector_result):
     )
     match = list()
     # create a new app inspector
-    analysis.project.appinspector = AppInspector()
+    analysis.appinspector = AppInspector()
     if inspector_result != "":
         if "metaData" in inspector_result:
             data = inspector_result["metaData"]
@@ -1038,7 +1027,7 @@ def load_inspector_results(analysis, inspector_result):
                     else:
                         e_matchs = e_match[0]
                         e_matchs.tag.append(load_tags(data_in_detailed))
-                        analysis.project.appinspector.match = match
+                        analysis.appinspector.match = match
 
 
 def load_match(title, detailed):
@@ -1096,15 +1085,9 @@ def analysis_log_to_file(analysis):
     """
     # Remove remaining handlers from other scans
     current_app.logger.handlers.clear()
-    # Create folder for logs if not already there
-    logs_path = os.path.join(
-        os.getcwd(), PROJECTS_SRC_PATH, str(analysis.project.id), SCAN_LOGS_FOLDER
-    )
-    if not os.path.isdir(logs_path):
-        os.mkdir(logs_path)
     # Add a new handler to write in the current analysis local logs
-    log_file = os.path.join(logs_path, str(analysis.id) + ".log")
-    handler = logging.FileHandler(log_file)
+    os.makedirs(analysis.path, exist_ok=True)
+    handler = logging.FileHandler(os.path.abspath(analysis.log_path))
     formatter = logging.Formatter(
         "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     )

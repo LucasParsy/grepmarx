@@ -18,7 +18,6 @@ ROLE_GUEST = "2"
 
 IGNORE_LIST = ".min.js,.spec.ts,/node_modules/,/pods/,/vendor/,/test/,/tests/,/Test/,/Tests/,mock,Mock"
 RESULT_FOLDER = "reports"
-SCAN_LOGS_FOLDER = "logs"
 SCAN_EXPORTS_FOLDER = "reports"
 DEPSCAN = "depscan"
 # Tool paths can be overridden through environment variables (eg. in the Alpine image,
@@ -43,9 +42,15 @@ STATUS_FINISHED = 1
 STATUS_ANALYZING = 2
 STATUS_ERROR = 3
 STATUS_ABORTED = 5
+# Files: data/projects/<project>/snapshots/<snapshot>/{<archive>, extract/,
+# analyses/<analysis>/{reports/, rules/, exports/, scan.log}}
 PROJECTS_SRC_PATH = "data/projects/"
+SNAPSHOTS_FOLDER = "snapshots"
+ANALYSES_FOLDER = "analyses"
 EXTRACT_FOLDER_NAME = "extract"
 EXPORT_FOLDER_NAME = "exports"
+ANALYSIS_RULES_FOLDER = "rules"
+SCAN_LOG_FILENAME = "scan.log"
 SCC = os.environ.get("GREPMARX_SCC", "app/third-party/scc/scc")
 
 # Vulnerability occurence Status

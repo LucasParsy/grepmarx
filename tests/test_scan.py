@@ -53,14 +53,29 @@ def test_project_upload_extracts_sources(create_project, workdir, db_context) ->
     from app.projects.models import Project
 
     project_id = create_project("upload-check")
-    extract = workdir / "data" / "projects" / str(project_id) / "extract"
+    with db_context():
+        project = db.session.get(Project, project_id)
+        assert project.creator.username == "admin"
+        [snapshot] = project.snapshots
+        assert snapshot.archive_sha256sum and snapshot.creator.username == "admin"
+        assert snapshot.lines_count.total_file_count > 0
+        assert snapshot.analyses == []
+        snapshot_path = Path(snapshot.path)
+    assert snapshot_path == Path("data/projects", str(project_id), "snapshots", str(snapshot.id))
+    assert (workdir / snapshot_path / snapshot.archive_filename).is_file()
+    extract = workdir / snapshot_path / "extract"
     assert sorted(
         str(p.relative_to(extract)) for p in extract.rglob("*") if p.is_file()
     ) == sorted(SAMPLE_PROJECT_FILES)
-    with db_context():
-        project = db.session.get(Project, project_id)
-        assert project.archive_sha256sum
-        assert project.creator.username == "admin"
+
+
+def test_unscanned_project_pages(client, create_project) -> None:
+    """Pages of a project that was never scanned (no analysis yet)."""
+    project_id = create_project("unscanned")
+    assert client.get(f"/projects/{project_id}").status_code == 200
+    assert client.get(f"/projects/{project_id}/status").get_data(as_text=True) == "0"
+    assert "unscanned" in client.get("/projects").get_data(as_text=True)
+    assert client.get(f"/projects/{project_id}/download_sources").status_code == 200
 
 
 def test_project_upload_without_archive_is_rejected(client) -> None:
@@ -71,7 +86,8 @@ def test_project_upload_without_archive_is_rejected(client) -> None:
 
 
 def test_scan_without_rule_pack_is_rejected(client, create_project, db_context) -> None:
-    from app.analysis.models import Analysis
+    from app import db
+    from app.projects.models import Project
 
     project_id = create_project("no-rule-pack")
     response = client.post(
@@ -80,7 +96,7 @@ def test_scan_without_rule_pack_is_rejected(client, create_project, db_context) 
     )
     assert response.status_code == 200  # scan form shown again
     with db_context():
-        assert Analysis.query.filter_by(project_id=project_id).count() == 0
+        assert db.session.get(Project, project_id).latest_snapshot.analyses == []
 
 
 def test_new_scan_page(client, rule_pack_id, create_project) -> None:
@@ -93,8 +109,15 @@ def test_new_scan_page(client, rule_pack_id, create_project) -> None:
 # --- scan results -----------------------------------------------------------
 
 
-def test_scan_reports_written(scanned_project, workdir) -> None:
-    reports = workdir / "data" / "projects" / str(scanned_project["project_id"]) / "reports"
+def test_scan_reports_written(scanned_project, workdir, db_context) -> None:
+    from app import db
+    from app.analysis.models import Analysis
+
+    with db_context():
+        analysis = db.session.get(Analysis, scanned_project["analysis_id"])
+        reports = workdir / analysis.reports_path
+        log = workdir / analysis.log_path
+    assert log.is_file()
     # merged_sast_report.sarif is only created when the SARIF export is downloaded
     assert {
         "inspector_report.json",
@@ -118,7 +141,7 @@ def test_appinspector_results_loaded(scanned_project, db_context) -> None:
     from app.analysis.models import AppInspector
 
     with db_context():
-        assert AppInspector.query.filter_by(project_id=scanned_project["project_id"]).count() == 1
+        assert AppInspector.query.filter_by(analysis_id=scanned_project["analysis_id"]).count() == 1
 
 
 def test_project_pages_after_scan(client, scanned_project) -> None:
@@ -157,9 +180,12 @@ def test_codeview_refuses_files_outside_extract(client, vulnerability, scanned_p
     including a sibling folder whose name starts with "extract"."""
     from app import db
     from app.analysis.models import Occurence
+    from app.projects.models import Project
 
     occurence_id = vulnerability["occurences"][0]["id"]
-    sibling = Path("data/projects") / str(scanned_project["project_id"]) / "extract_x"
+    with db_context():
+        snapshot_path = db.session.get(Project, scanned_project["project_id"]).latest_snapshot.path
+    sibling = Path(snapshot_path) / "extract_x"
     sibling.mkdir(exist_ok=True)
     (sibling / "secret.txt").write_text("secret\n")
     with db_context():
@@ -196,7 +222,7 @@ def test_appinspector_page(client, scanned_project, db_context) -> None:
 
     with db_context():
         inspector_id = (
-            AppInspector.query.filter_by(project_id=scanned_project["project_id"]).one().id
+            AppInspector.query.filter_by(analysis_id=scanned_project["analysis_id"]).one().id
         )
     assert client.get(f"/analysis/inspector/{inspector_id}").status_code == 200
 
@@ -250,9 +276,9 @@ def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, work
         assert project.status == 1, project.error_message  # finished, not failed
         assert "1/2 execution(s) timed out" in project.error_message
         assert "1/2 files were not scanned" in project.error_message
-        assert Vulnerability.query.filter_by(analysis_id=project.analysis.id).count() == 0
+        assert Vulnerability.query.filter_by(analysis_id=project.latest_analysis.id).count() == 0
+        reports = workdir / project.latest_analysis.reports_path
     # Only the report of the run that completed (src/lib.py) is left
-    reports = workdir / "data" / "projects" / str(project_id) / "reports"
     assert len(list(reports.glob("sast_report_*.sarif"))) == 1
     assert all(json.loads(f.read_text()) for f in reports.glob("sast_report_*.sarif"))
     assert "scan-warning" in client.get("/projects").get_data(as_text=True)
@@ -264,7 +290,9 @@ def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, work
     with db_context():
         project = db.session.get(Project, project_id)
         assert project.status == 1 and not project.error_message
-        assert Vulnerability.query.filter_by(analysis_id=project.analysis.id).count() == 1
+        assert Vulnerability.query.filter_by(analysis_id=project.latest_analysis.id).count() == 1
+        # A rescan of the snapshot adds an analysis, the previous one is kept
+        assert len(project.latest_snapshot.analyses) == 2
     assert "The last scan is incomplete" not in client.get(f"/projects/{project_id}").get_data(as_text=True)
 
 
@@ -281,15 +309,12 @@ def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, work
 def test_scanner_failures_are_reported(client, rule_pack_id, create_project, workdir, db_context,
                                        monkeypatch, mode: str, expected: list[str]) -> None:
     """depscan / ApplicationInspector failures (fake runs) don't fail the scan, but are shown
-    as warnings, and a report left by a previous scan is not loaded instead."""
+    as warnings; a truncated AppInspector report is deleted."""
     import app.analysis.util as util
     from app import db
     from app.projects.models import Project
 
     project_id = create_project(f"failure-{mode}")
-    reports = workdir / "data" / "projects" / str(project_id) / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
-    (reports / "inspector_report.json").write_text('{"metaData": {"detailedMatchList": []}}')  # stale
     real_run = subprocess.run
 
     def run(*args, **kwargs):
@@ -313,7 +338,8 @@ def test_scanner_failures_are_reported(client, rule_pack_id, create_project, wor
         assert project.status == 1, project.error_message  # finished, not failed
         lines = project.error_message.splitlines()  # one warning per scanner, in scan order
         assert len(lines) == 2 and all(line.startswith(p) for line, p in zip(lines, expected))
-        assert project.appinspector.match == []
+        assert project.latest_analysis.appinspector.match == []
+        reports = workdir / project.latest_analysis.reports_path
     if mode == "timeout":
         assert not (reports / "inspector_report.json").exists()  # truncated report deleted
     assert "The last scan is incomplete" in client.get(f"/projects/{project_id}").get_data(as_text=True)

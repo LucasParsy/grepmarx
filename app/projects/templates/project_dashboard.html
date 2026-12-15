@@ -82,7 +82,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                     <div class="info-box-content">
                         <span class="info-box-text">Archive name</span>
                         <span class="info-box-number">
-                            {{ project.archive_filename | truncate(24, True) }}
+                            {{ project.latest_snapshot.archive_filename | truncate(24, True) }}
                         </span>
                     </div>
                 </div>
@@ -95,7 +95,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                     <div class="info-box-content">
                         <span class="info-box-text">Files</span>
                         <span class="info-box-number">
-                            {{ project.project_lines_count.total_file_count }}
+                            {{ project.latest_snapshot.lines_count.total_file_count }}
                         </span>
                     </div>
                 </div>
@@ -110,7 +110,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                     </span>
                     <div class="info-box-content">
                         <span class="info-box-text">Lines of code</span>
-                        <span class="info-box-number">{{ project.project_lines_count.total_code_count }}</span>
+                        <span class="info-box-number">{{ project.latest_snapshot.lines_count.total_code_count }}</span>
                     </div>
                 </div>
             </div>
@@ -121,7 +121,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                     </span>
                     <div class="info-box-content">
                         <span class="info-box-text">Lines of comment</span>
-                        <span class="info-box-number">{{ project.project_lines_count.total_comment_count }}</span>
+                        <span class="info-box-number">{{ project.latest_snapshot.lines_count.total_comment_count }}</span>
                     </div>
                 </div>
             </div>
@@ -163,17 +163,17 @@ that could compromise the confidentiality, integrity, or availability of the sys
                                         </p>
                                         <div class="btn-group">
                                             <a class="btn btn-default"
-                                                href="/analysis/workbench/{{ project.analysis.id }}">
+                                                href="/analysis/workbench/{{ project.latest_analysis.id }}">
                                                 <span title="Workbench" class="fas fa-laptop-code"></span>
                                                 Workbench
                                             </a>
                                             <a class="btn btn-default"
-                                                href="/analysis/dependencies/{{ project.analysis.id }}">
+                                                href="/analysis/dependencies/{{ project.latest_analysis.id }}">
                                                 <span title="Dependencies" class="fas fa-sitemap"></span>
                                                 Dependencies
                                             </a>
                                             <a class="btn btn-default"
-                                                href="/analysis/inspector/{{ project.appinspector.id }}">
+                                                href="/analysis/inspector/{{ appinspector.id }}">
                                                 <span title="Inspector" class="fas fa-list"></span>
                                                 Inspector
                                             </a>
@@ -216,8 +216,8 @@ that could compromise the confidentiality, integrity, or availability of the sys
                                 <br />
                                 <span class="fas fa-clock"></span>
                                 Scan duration:
-                                {% set duration = (project.analysis.finished_on - project.analysis.started_on) | string
-                                %}
+                                {% set analysis = project.latest_analysis %}{% set duration = ((analysis.finished_on - analysis.started_on) | string)
+                                if analysis and analysis.finished_on and analysis.started_on else "" %}
                                 {{ duration.split('.', 2)[0] }}
                             </div>
                             <div class="col-md-6">
@@ -236,10 +236,10 @@ that could compromise the confidentiality, integrity, or availability of the sys
                         </div>
                         <br />
                         <div class="row">
-                            {% for c_lang in top_supported_language_lines_counts(project.project_lines_count)[0:4] %}
+                            {% for c_lang in top_supported_language_lines_counts(project.latest_snapshot.lines_count)[0:4] %}
                             <div class="col-md-6">
                                 <span class="{{ lang_icons[c_lang.name] }}"></span>
-                                {{ c_lang.name }}: {{ (project.project_lines_count.language_lines_counts |
+                                {{ c_lang.name }}: {{ (project.latest_snapshot.lines_count.language_lines_counts |
                                 selectattr("language", "equalto", c_lang.name) | map(attribute='line_count') | list)[0]
                                 }}
                             </div>
@@ -265,12 +265,12 @@ that could compromise the confidentiality, integrity, or availability of the sys
                         </div>
                     </div>
                     <div class="card-body" style="height: 21em;">
-                        {% if project.analysis.vulnerabilities | length > 0 %}
+                        {% if project.latest_analysis.vulnerabilities | length > 0 %}
                         <div style="height: 17em;">
                             <canvas id="chart-vulnerabilities-canvas"></canvas>
                         </div>
                         <p class="m-0 text-right">
-                            <a href="/analysis/workbench/{{ project.analysis.id }}">Browse all vulnerabilities in the
+                            <a href="/analysis/workbench/{{ project.latest_analysis.id }}">Browse all vulnerabilities in the
                                 workbench &gt;&gt;</a>
                         </p>
                         {% else %}
@@ -296,12 +296,12 @@ that could compromise the confidentiality, integrity, or availability of the sys
                         </div>
                     </div>
                     <div class="card-body" style="height: 21em;">
-                        {% if project.analysis.vulnerable_dependencies | length > 0 %}
+                        {% if project.latest_analysis.vulnerable_dependencies | length > 0 %}
                         <div class="row">
                             <div class="col-sm-12">
                                 <table id="vulnerable-deps-table" class="table" role="grid">
                                     <tbody>
-                                        {% for c_vuln in (project.analysis.vulnerable_dependencies |
+                                        {% for c_vuln in (project.latest_analysis.vulnerable_dependencies |
                                         sort(attribute='cvss_score', reverse=True))[0:5] %}
                                         <tr>
                                             <td class="align-middle">
@@ -328,7 +328,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                             </div>
                         </div>
                         <p class="text-right">
-                            <a href="/analysis/dependencies/{{ project.analysis.id }}">Explore all vulnerable
+                            <a href="/analysis/dependencies/{{ project.latest_analysis.id }}">Explore all vulnerable
                                 dependencies &gt;&gt;</a>
                         </p>
                         {% else %}
@@ -371,7 +371,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                             </div>
                         </div>
                         <p class="mt-3 text-right">
-                            <a href="/analysis/inspector/{{ project.appinspector.id }}">View all features in the inspector
+                            <a href="/analysis/inspector/{{ appinspector.id }}">View all features in the inspector
                                 &gt;&gt;</a>
                         </p>
                         {% else %}
@@ -431,11 +431,11 @@ that could compromise the confidentiality, integrity, or availability of the sys
     const risk_level = {{ project.risk_level }};
     const risk_color_hex = "{{ risk_color_hex }}";
 
-    const critical_count = {{ project.analysis.vulnerabilities | selectattr("severity", "equalto", "critical") | list | length }};
-    const high_count = {{ project.analysis.vulnerabilities | selectattr("severity", "equalto", "high") | list | length }};
-    const medium_count = {{ project.analysis.vulnerabilities | selectattr("severity", "equalto", "medium") | list | length }};
-    const low_count = {{ project.analysis.vulnerabilities | selectattr("severity", "equalto", "low") | list | length }};
-    const info_count = {{ project.analysis.vulnerabilities | selectattr("severity", "equalto", "info") | list | length }};
+    const critical_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "critical") | list | length }};
+    const high_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "high") | list | length }};
+    const medium_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "medium") | list | length }};
+    const low_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "low") | list | length }};
+    const info_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "info") | list | length }};
 
     /**
      * Risk level chart 

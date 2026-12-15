@@ -6,6 +6,7 @@ Copyright (c) 2021 - present Orange Cyberdefense
 import json
 import os
 import time
+from shutil import rmtree
 import csv
 
 import chardet
@@ -52,13 +53,10 @@ from app.analysis.util import (
 )
 from app.base import util
 from app.constants import (
-    EXTRACT_FOLDER_NAME,
     INSIGHTS_COLORS,
     INSIGHTS_ICONS,
     INSIGHTS_MAPPING,
     OWASP_TOP10_LINKS,
-    PROJECTS_SRC_PATH,
-    RESULT_FOLDER,
     STATUS_ANALYZING,
     STATUS,
 )
@@ -85,7 +83,7 @@ def scans_new(project_id, scan_form=None):
     scan_form.exports.choices = [SelectChoice("SARIF")]
     scan_form.exports.data = []
     project_languages = [
-        llc.language for llc in project.project_lines_count.language_lines_counts
+        llc.language for llc in project.latest_snapshot.lines_count.language_lines_counts
     ]
     all_rules_packs = RulePack.query.all()
     selected_rule_packs = list()
@@ -133,31 +131,31 @@ def scans_launch():
         selected_rule_packs = RulePack.query.filter(
             RulePack.id.in_(scan_form.rule_packs.data)
         ).all()
-        # Create a new analysis
-        project.analysis = Analysis(
+        # Create a new analysis of the latest snapshot
+        analysis = Analysis(
+            snapshot=project.latest_snapshot,
             rule_packs=selected_rule_packs,
             ignore_filenames=scan_form.ignore_filenames.data,
         )
-        # Set rule folder for the project
-        project_rules_path = os.path.join(PROJECTS_SRC_PATH, str(project.id), "rules")
-        # Copy all applicable rules in a folder under the project's directory
+        db.session.add(analysis)
+        db.session.flush()  # assigns analysis.id, used in its path
+        # Copy all applicable rules in the analysis folder
         try:
-            import_rules(project.analysis, project_rules_path)
+            import_rules(analysis, analysis.rules_path)
         except FileNotFoundError:
+            rmtree(analysis.path, ignore_errors=True)
+            db.session.rollback()
             flash(
                 "There was an issue while getting the rules for this analysis. Please synchronize the rules from the 'Analysis rules' page.",
                 "error",
             )
             return scans_new(project_id=project.id, scan_form=scan_form)
-        # Create a folder for reports if it's not already there
-        reports_path = os.path.join(PROJECTS_SRC_PATH, str(project.id), RESULT_FOLDER)
-        if not os.path.isdir(reports_path):
-            os.mkdir(reports_path)
+        os.makedirs(analysis.reports_path, exist_ok=True)
         # Start celery asynchronous scan
-        project.analysis.project.status = STATUS_ANALYZING
-        progress(project.analysis, -1) # -1 is pending state
+        analysis.status = STATUS_ANALYZING
+        progress(analysis, -1) # -1 is pending state
         current_app.logger.info("New analysis queued (project.id=%i)", project.id)
-        async_scan.delay(analysis_id=project.analysis.id, scans=scan_form.scans.data, exports=scan_form.exports.data)
+        async_scan.delay(analysis_id=analysis.id, scans=scan_form.scans.data, exports=scan_form.exports.data)
         flash("Analysis successfully launched", "success")
         return redirect(url_for("projects_blueprint.projects_list"))
     # Form is not valid, form.error is populated
@@ -220,8 +218,8 @@ def analysis_codeview(occurence_id):
     # Check if the user has access to the project
     if not has_access(current_user, occurence.vulnerability.analysis.project):
         return render_template("403.html"), 403
-    # Get the source code file
-    source_path = os.path.join(PROJECTS_SRC_PATH, str(project_id), EXTRACT_FOLDER_NAME)
+    # Get the source code file, in the scanned snapshot
+    source_path = occurence.vulnerability.analysis.snapshot.extract_path
     file = os.path.join(source_path, occurence.file_path)
     # Mitigate path traversal risk: the resolved file must be inside the extract folder.
     # commonpath compares path components (commonprefix compared characters, so a sibling
@@ -561,7 +559,7 @@ def analysis_dependencies_export_md(analysis_id):
 def analysis_inspector(inspector_id):
     appinspector = AppInspector.query.filter_by(id=inspector_id).first_or_404()
     # Check if the user has access to the project
-    if not has_access(current_user, appinspector.project):
+    if not has_access(current_user, appinspector.analysis.project):
         return render_template("403.html"), 403
     return render_template(
         "app_inspector.html", user=current_user, appinspector=appinspector
@@ -574,7 +572,7 @@ def analysis_inspector_excerpt(tag_id):
     """Retrieve the content of an inspectorTag object thanks to an id"""
     inspectortag = InspectorTag.query.filter_by(id=tag_id).first_or_404()
     # Check if the user has access to the project
-    if not has_access(current_user, inspectortag.match.appinspector.project):
+    if not has_access(current_user, inspectortag.match.appinspector.analysis.project):
         return render_template("403.html"), 403
     print(inspectortag.excerpt)
     return render_template("app_inspector_excerpt.html", inspectortag=inspectortag)
@@ -586,7 +584,7 @@ def analysis_inspector_occurence(match_id):
     """Retrieve all the filenames associated with a match"""
     match = Match.query.filter_by(id=match_id).first_or_404()
     # Check if the user has access to the project
-    if not has_access(current_user, match.appinspector.project):
+    if not has_access(current_user, match.appinspector.analysis.project):
         return render_template("403.html"), 403
     inspectortag = InspectorTag.query.filter_by(match_id=match_id).all()
     return render_template(

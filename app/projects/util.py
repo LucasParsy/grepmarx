@@ -9,16 +9,17 @@ import pathlib
 import subprocess
 from hashlib import sha256
 from shutil import rmtree
-from zipfile import ZipFile, is_zipfile
+from zipfile import BadZipFile, ZipFile, is_zipfile
+
+from flask import current_app
+from werkzeug.datastructures import FileStorage
+from werkzeug.utils import secure_filename
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, PatternFill
 
 from app import db
 from app.constants import (
-    EXPORT_FOLDER_NAME,
-    EXTRACT_FOLDER_NAME,
-    PROJECTS_SRC_PATH,
     ROLE_ADMIN,
     SCC,
     SEVERITY_CRITICAL,
@@ -26,9 +27,9 @@ from app.constants import (
     SEVERITY_LOW,
     SEVERITY_MEDIUM,
 )
-from app.projects.models import LanguageLinesCount, ProjectLinesCount
+from app.projects.models import LanguageLinesCount, Project, ProjectLinesCount, Snapshot
 from app.rules.models import SupportedLanguage
-from app.base.models import Team
+from app.base.models import Team, User
 
 ##
 ## Project utils
@@ -36,32 +37,71 @@ from app.base.models import Team
 
 
 def remove_project(project):
-    """Delete the project from the database (along with all its analysis), and
+    """Delete the project from the database (along with its snapshots and analyses), and
     remove the project folder from disk.
 
     Args:
         project (Project): project to remove
     """
-    project_path = os.path.join(PROJECTS_SRC_PATH, str(project.id))
-    if os.path.isdir(project_path):
-        rmtree(project_path)
+    if os.path.isdir(project.path):
+        rmtree(project.path)
     db.session.delete(project)
     db.session.commit()
 
 
-def count_lines(project):
-    """Count line of code of the project's code archive using third-party tool
-    scc, and populate the ProjectLinesCount class member.
+def add_snapshot(project: Project, archive: FileStorage, creator: User) -> tuple[Snapshot | None, str]:
+    """Store an uploaded source archive as a new snapshot of the project: save it, check
+    it, extract it and count its lines of code. Committed on success.
 
     Args:
-        project (project): project with an already extracted source archive
+        project: project the sources belong to (already in the database)
+        archive: uploaded zip file
+        creator: user who uploaded it
+
+    Returns:
+        The new snapshot and "", or None and a short error message when the archive is
+        invalid (nothing is kept then: no database row, no files).
     """
-    source_path = os.path.join(PROJECTS_SRC_PATH, str(project.id), EXTRACT_FOLDER_NAME)
+    snapshot = Snapshot(
+        project=project, creator=creator, archive_filename=secure_filename(archive.filename)
+    )
+    db.session.add(snapshot)
+    db.session.flush()  # assigns snapshot.id, used in its path
+    os.makedirs(snapshot.path)
+    archive.save(snapshot.archive_path)
+    error, msg = check_zipfile(snapshot.archive_path)
+    if not error:
+        snapshot.archive_sha256sum = sha256sum(snapshot.archive_path)
+        with ZipFile(snapshot.archive_path, "r") as zip_ref:
+            try:
+                zip_ref.extractall(snapshot.extract_path)
+            except BadZipFile as e:
+                error, msg = True, "Bad zip file"
+                current_app.logger.error("Bad zip file: %s", str(e))
+    if error:
+        current_app.logger.warning(
+            "Invalid archive file uploaded (archive path was '%s')", snapshot.archive_path
+        )
+        rmtree(snapshot.path)
+        db.session.rollback()
+        return None, msg
+    count_lines(snapshot)
+    db.session.commit()
+    return snapshot, ""
+
+
+def count_lines(snapshot: Snapshot) -> None:
+    """Count lines of code of the snapshot's extracted sources with the third-party tool
+    scc, and populate its lines_count.
+
+    Args:
+        snapshot: snapshot with already extracted sources
+    """
     # Call to external binary: scc
     json_result = json.loads(
-        subprocess.run([SCC, source_path, "-f", "json"], capture_output=True).stdout
+        subprocess.run([SCC, snapshot.extract_path, "-f", "json"], capture_output=True).stdout
     )
-    project.project_lines_count = load_project_lines_count(json_result)
+    snapshot.lines_count = load_project_lines_count(json_result)
 
 
 def sha256sum(file_path):
@@ -105,66 +145,54 @@ def check_zipfile(zip_path):
     return error, msg
 
 
-def count_occurences(project):
-    """Count the total number of vulnerability occurences for a project.
-    An analysis must be associated to this project.
+def count_occurences(analysis) -> int:
+    """Count the total number of vulnerability occurences found by an analysis.
 
     Args:
-        project (Project): Project for which occurences must be counted
+        analysis (Analysis): analysis whose occurences must be counted
 
     Returns:
-        int: Total vulnerability occurences for the project
+        int: Total vulnerability occurences
     """
-    occurences_count = 0
-    # We need an analysis to count occurences
-    if project.analysis is not None:
-        # Count the total number of vulnerability occurences
-        for c_vulnerability in project.analysis.vulnerabilities:
-            occurences_count = occurences_count + len(c_vulnerability.occurences)
-    return occurences_count
+    return sum(len(c_vulnerability.occurences) for c_vulnerability in analysis.vulnerabilities)
 
 
-def calculate_risk_level(project):
-    """Calculate the risk level for a project. An analysis must be associated
-    to this project. The risk level is calculated mainly from the severity level of the
-    found vulnerabilities (SAST), and adjusted with the severity of it's dependencies'
-    known vulnerabilities (SCA).
+def calculate_risk_level(analysis) -> int:
+    """Calculate the risk level of an analysis' results. The risk level is calculated
+    mainly from the severity level of the found vulnerabilities (SAST), and adjusted with
+    the severity of the dependencies' known vulnerabilities (SCA).
 
     Args:
-        project (Project): Project for which the risk level has to be calculated
+        analysis (Analysis): analysis whose risk level has to be calculated
 
     Returns:
         int: Calculated risk level (0 - 100)
     """
     risk_level = 0
-    # We need an analysis to calculate a risk level
-    if project.analysis is not None:
-        # Make sure LOC count is > 0
-        if (
-            project.project_lines_count is not None
-            and project.project_lines_count.total_code_count > 0
-        ):
-            # 1. Define a base risk level depending on the vulns' severities
-            s2rl = {
-                SEVERITY_CRITICAL: 75,
-                SEVERITY_HIGH: 60,
-                SEVERITY_MEDIUM: 40,
-                SEVERITY_LOW: 20,
-            }
-            for s in s2rl:
-                if has_vuln_with_severity(project.analysis, s):
-                    risk_level = s2rl[s]
-                    break
-            # 2. Adjust the level with SCA results' severities
-            s2rl = {
-                SEVERITY_CRITICAL: 10,
-                SEVERITY_HIGH: 8,
-                SEVERITY_MEDIUM: 5,
-                SEVERITY_LOW: 2,
-            }
-            for s in s2rl:
-                if has_vuln_dep_with_severity(project.analysis, s):
-                    risk_level += s2rl[s]
+    lines_count = analysis.snapshot.lines_count
+    # Make sure LOC count is > 0
+    if lines_count is not None and lines_count.total_code_count > 0:
+        # 1. Define a base risk level depending on the vulns' severities
+        s2rl = {
+            SEVERITY_CRITICAL: 75,
+            SEVERITY_HIGH: 60,
+            SEVERITY_MEDIUM: 40,
+            SEVERITY_LOW: 20,
+        }
+        for s in s2rl:
+            if has_vuln_with_severity(analysis, s):
+                risk_level = s2rl[s]
+                break
+        # 2. Adjust the level with SCA results' severities
+        s2rl = {
+            SEVERITY_CRITICAL: 10,
+            SEVERITY_HIGH: 8,
+            SEVERITY_MEDIUM: 5,
+            SEVERITY_LOW: 2,
+        }
+        for s in s2rl:
+            if has_vuln_dep_with_severity(analysis, s):
+                risk_level += s2rl[s]
     return risk_level
 
 
@@ -371,9 +399,11 @@ def has_access(current_user, project):
 
 
 def generate_xls(project, selected_option):
+    """Write the XLSX export of the project's latest analysis and return its path."""
+    analysis = project.latest_analysis
     wb = Workbook()
     wb.is_spellcheck_enabled = False
-    vulnerabilities = project.analysis.vulnerabilities
+    vulnerabilities = analysis.vulnerabilities
     # Create the sheets table
     sheets = {}
     # Set the first sheet
@@ -393,7 +423,7 @@ def generate_xls(project, selected_option):
     sheets["MainSheet"]["D1"] = "Risk level"
     sheets["MainSheet"]["D2"] = project.risk_level
     sheets["MainSheet"]["E1"] = "Lines"
-    sheets["MainSheet"]["E2"] = project.project_lines_count.total_line_count
+    sheets["MainSheet"]["E2"] = analysis.snapshot.lines_count.total_line_count
     # Set the vulnerabilites header
     sheets["MainSheet"].row_dimensions[4].height = 40
     sheets["MainSheet"].merge_cells("A4:C4")
@@ -487,9 +517,7 @@ def generate_xls(project, selected_option):
                 sheets[sheet_name].merge_cells(f"F{4 + index}:Z{4 + index}")
                 sheets[sheet_name][f"F{4 + index}"] = occurence.match_string
     # Save XLS file on disk
-    export_folder = os.path.join(
-        os.getcwd(), PROJECTS_SRC_PATH, str(project.id), EXPORT_FOLDER_NAME
-    )
+    export_folder = os.path.abspath(analysis.exports_path)
     if not os.path.isdir(export_folder):
         pathlib.Path(export_folder).mkdir(parents=True, exist_ok=True)
     xls_path = os.path.join(export_folder, project.name + ".xlsx")

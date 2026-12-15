@@ -3,21 +3,45 @@
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+import os
+
 from sqlalchemy import Boolean, Column, Integer, String
 
 from app import db
 from app.rules.models import analysis_to_rule_pack_association_table
-from app.constants import (TO_REVIEW)
+from app.constants import (
+    ANALYSES_FOLDER,
+    ANALYSIS_RULES_FOLDER,
+    EXPORT_FOLDER_NAME,
+    RESULT_FOLDER,
+    SCAN_LOG_FILENAME,
+    STATUS_NEW,
+    TO_REVIEW,
+)
 
 
 
 class Analysis(db.Model):
+    """One scan run of a snapshot (SAST, SCA and/or AppInspector) and its results.
+
+    ``error_message`` holds the error of a failed scan, or the warnings of a finished but
+    incomplete one (eg. timed-out opengrep chunks). Files live in the snapshot's
+    ``analyses/<analysis id>/`` folder: tool reports, the copied rules, exports, scan log.
+    """
 
     __tablename__ = "Analysis"
 
     id = Column(Integer, primary_key=True)
-    project_id = db.Column(db.Integer, db.ForeignKey("Project.id"))
-    project = db.relationship("Project", back_populates="analysis")
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("Snapshot.id"), nullable=False)
+    snapshot = db.relationship("Snapshot", back_populates="analyses")
+    status = Column(Integer, nullable=False, default=STATUS_NEW)
+    error_message = Column(String)
+    appinspector = db.relationship(
+        "AppInspector",
+        uselist=False,
+        back_populates="analysis",
+        cascade="all, delete-orphan",
+    )
     progress = db.Column(Integer)
     progress_updated_on = db.Column(db.DateTime())
     started_on = db.Column(db.DateTime())
@@ -30,6 +54,35 @@ class Analysis(db.Model):
     ignore_paths = Column(String)
     ignore_filenames = Column(String)
     task_id = Column(String)
+
+    @property
+    def project(self):
+        return self.snapshot.project
+
+    @property
+    def path(self) -> str:
+        """Folder holding the analysis' files, relative to the working directory."""
+        return os.path.join(self.snapshot.path, ANALYSES_FOLDER, str(self.id))
+
+    @property
+    def reports_path(self) -> str:
+        """Tool reports (opengrep, depscan, AppInspector) and SARIF / text exports."""
+        return os.path.join(self.path, RESULT_FOLDER)
+
+    @property
+    def rules_path(self) -> str:
+        """Copy of the rules selected for the scan."""
+        return os.path.join(self.path, ANALYSIS_RULES_FOLDER)
+
+    @property
+    def exports_path(self) -> str:
+        """Generated XLSX exports."""
+        return os.path.join(self.path, EXPORT_FOLDER_NAME)
+
+    @property
+    def log_path(self) -> str:
+        """Scan log."""
+        return os.path.join(self.path, SCAN_LOG_FILENAME)
 
 
 class Vulnerability(db.Model):
@@ -165,8 +218,8 @@ class AppInspector(db.Model):
     __tablename__ = "AppInspector"
 
     id = Column(Integer, primary_key=True)
-    project_id = db.Column(db.Integer, db.ForeignKey("Project.id"))
-    project = db.relationship("Project", back_populates="appinspector")
+    analysis_id = db.Column(db.Integer, db.ForeignKey("Analysis.id"), nullable=False)
+    analysis = db.relationship("Analysis", back_populates="appinspector")
 
 
 class Match(db.Model):

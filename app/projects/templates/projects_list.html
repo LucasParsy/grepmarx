@@ -100,11 +100,11 @@
                                                     </a>
                                                     <br />
                                                     <small>
-                                                        {% if c_project.analysis is not none and c_project.analysis.finished_on
+                                                        {% if c_project.latest_analysis is not none and c_project.latest_analysis.finished_on
                                                         is not
                                                         none
                                                         %}
-                                                        {{ c_project.analysis.finished_on.strftime("%-d %B, %Y %H:%M") }}
+                                                        {{ c_project.latest_analysis.finished_on.strftime("%-d %B, %Y %H:%M") }}
                                                         {% else %}
                                                         Not yet analyzed
                                                         {% endif %}
@@ -114,10 +114,10 @@
                                             {{ c_project.creator.username }}
                                         </td>
                                         <td>
-                                            {% if c_project.analysis is not none and c_project.analysis.finished_on is not none
+                                            {% if c_project.latest_analysis is not none and c_project.latest_analysis.finished_on is not none
                                             %}
-                                            {% set duration = (c_project.analysis.finished_on -
-                                            c_project.analysis.started_on)|string %}
+                                            {% set duration = (c_project.latest_analysis.finished_on -
+                                            c_project.latest_analysis.started_on)|string %}
                                             {{ duration_format(duration) }}
                                             {% else %}
                                             -
@@ -148,8 +148,8 @@
                                             </small>
                                         </td>
                                         <td class="text-lg text-left">
-                                            {% if c_project.project_lines_count is not none %}
-                                            {% for c_lang in top_supported_language_lines_counts(c_project.project_lines_count)[0:5]
+                                            {% if c_project.latest_snapshot.lines_count is not none %}
+                                            {% for c_lang in top_supported_language_lines_counts(c_project.latest_snapshot.lines_count)[0:5]
                                             %}
                                             <i class="{{ lang_icons[c_lang.name] }} text-secondary"
                                                 title="{{ c_lang.name }}"></i>
@@ -158,7 +158,7 @@
                                             {% endif %}
                                         </td>
                                         <td>
-                                            {{ format_metric_prefix(c_project.project_lines_count.total_code_count) }}
+                                            {{ format_metric_prefix(c_project.latest_snapshot.lines_count.total_code_count) }}
                                         </td>
                                         <td>
                                             {% if c_project.status == 0 %}
@@ -186,7 +186,7 @@
                                             {% if c_project.status == 2 %}                                            
                                             <div class="btn-group">
                                                 <a class="btn btn-default btn-sm text-danger"
-                                                    href="/analysis/scans/stop/{{ c_project.analysis.id }}">
+                                                    href="/analysis/scans/stop/{{ c_project.latest_analysis.id }}">
                                                     <i class="fas fa-ban"></i> Cancel
                                                 </a>
                                             </div>
@@ -217,17 +217,17 @@
                                                         </button>
                                                         <div class="dropdown-menu dropdown-menu-right text-sm">
                                                             <a class="dropdown-item"
-                                                                href="/analysis/workbench/{{ c_project.analysis.id }}">
+                                                                href="/analysis/workbench/{{ c_project.latest_analysis.id }}">
                                                                 <i title="Workbench" class="fas fa-laptop-code"></i>
                                                                 Workbench
                                                             </a>
                                                             <a class="dropdown-item"
-                                                                href="/analysis/inspector/{{ c_project.appinspector.id }}">
+                                                                href="/analysis/inspector/{{ c_project.latest_analysis.appinspector.id }}">
                                                                 <i title="Inspector" class="fas fa-list"></i>
                                                                 Inspector
                                                             </a>
                                                             <a class="dropdown-item"
-                                                                href="/analysis/dependencies/{{ c_project.analysis.id }}">
+                                                                href="/analysis/dependencies/{{ c_project.latest_analysis.id }}">
                                                                 <i title="Dependencies" class="fas fa-sitemap"></i>
                                                                 Dependencies
                                                             </a>

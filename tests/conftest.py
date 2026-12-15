@@ -359,8 +359,7 @@ def scanned_project(app, client, rule_pack_id, create_project) -> dict[str, int]
     if not _scanners_available():
         pytest.skip("opengrep / ApplicationInspector not runnable")
     from app import db
-    from app.analysis.models import Analysis
-    from app.constants import PROJECTS_SRC_PATH, RESULT_FOLDER, STATUS_FINISHED
+    from app.constants import STATUS_FINISHED
     from app.projects.models import Project
 
     project_id = create_project("scanned")
@@ -378,9 +377,10 @@ def scanned_project(app, client, rule_pack_id, create_project) -> dict[str, int]
     with app.app_context():
         project = db.session.get(Project, project_id)
         assert project.status == STATUS_FINISHED, project.error_message
-        analysis_id = Analysis.query.filter_by(project_id=project_id).one().id
+        analysis = project.latest_analysis
+        analysis_id = analysis.id
         # A scanner failure doesn't fail the scan: check that each one wrote its report
-        reports = Path(PROJECTS_SRC_PATH, str(project_id), RESULT_FOLDER)
+        reports = Path(analysis.reports_path)
         for report in ("sast_report_0.json", "inspector_report.json"):
             assert (reports / report).is_file(), f"{report} missing: see the scan log"
     return {"project_id": project_id, "analysis_id": analysis_id}
