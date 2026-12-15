@@ -52,6 +52,13 @@ if [ "$MODE" = "all" ] && [ -z "${SECRET_KEY:-}" ]; then
     export SECRET_KEY
 fi
 
+# Lock files left by an unclean stop (container restart). PostgreSQL refuses to start when
+# the PID they hold belongs to a running process, which is common here: services start in
+# the same order at each boot, so the old postgres PID goes to another program.
+if ! pgrep -x postgres > /dev/null; then
+    rm -f "$STATE/pgdata/postmaster.pid" "$STATE/run/.s.PGSQL."*.lock
+fi
+
 # supervisord: start it unless it already runs
 SUPERVISORD_PID=""
 if ! ctl pid >/dev/null 2>&1; then
