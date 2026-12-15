@@ -14,9 +14,9 @@ from datetime import datetime
 from glob import glob
 from shutil import copyfile, rmtree
 
+import yaml
 from flask import current_app
 from packageurl import PackageURL
-from yaml import safe_dump, safe_load
 
 from app import celery, db
 from app.analysis.detections import (
@@ -60,6 +60,10 @@ from app.constants import (
     TO_REVIEW,
 )
 from app.projects.util import remove_orphan_findings, update_project_summary
+
+# libyaml's C parser / emitter when PyYAML was built with it
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 ##
 ## Analysis utils
@@ -453,60 +457,65 @@ def generate_opengrep_options(analysis):
     return (files_to_scan, scan_path, project_rules_path, ignore)
 
 
-def import_rules(analysis, rule_folder):
-    """Copy all YML files corresponding to rules of an analysis' rule packs into a folder.
+def import_rules(analysis: Analysis, rule_folder: str) -> None:
+    """Copy the rules of an analysis' rule packs into a folder, one file per rule.
 
     Args:
-        analysis (Analysis): analysis whose rule packs' rules are copied
-        rule_folder (str): destination folder (usually analysis.rules_path), created if needed
+        analysis: analysis whose rule packs' rules are copied
+        rule_folder: destination folder (usually analysis.rules_path), emptied first
     """
     if os.path.isdir(rule_folder):
         rmtree(rule_folder)
     os.makedirs(rule_folder)
+    extension = next(iter(RULE_EXTENSIONS))
+    # Rule file -> (destination, rule id) of its selected rules; a rule of several packs
+    # is copied once
+    targets: dict[str, dict[str, str]] = defaultdict(dict)
     for c_rule_pack in analysis.rule_packs:
         for c_rule in c_rule_pack.rules:
-            src = os.path.join(RULES_PATH, c_rule.file_path)
             # Local custom rule
             if c_rule.repository is None or c_rule.category is None:
-                dst = os.path.join(
-                    rule_folder,
-                    c_rule.title + next(iter(RULE_EXTENSIONS)),
-                )
+                name = c_rule.title + extension
             # Repository rule
             else:
-                dst = os.path.join(
-                    rule_folder,
-                    c_rule.repository.name
-                    + "_"
-                    + c_rule.category
-                    + "."
-                    + c_rule.title
-                    + next(iter(RULE_EXTENSIONS)),
-                )
-            copy_rule(src, dst, c_rule.title)
-            current_app.logger.debug(
-                "Imported rule for project with id=%i: %s",
-                analysis.project.id,
-                dst,
-            )
+                name = f"{c_rule.repository.name}_{c_rule.category}.{c_rule.title}{extension}"
+            src = os.path.join(RULES_PATH, c_rule.file_path)
+            targets[src][os.path.join(rule_folder, name)] = c_rule.title
+    for src, rules in targets.items():
+        copy_rules(src, rules)
+    current_app.logger.info(
+        "[Analysis %i] %i rules copied from %i rule files to %s",
+        analysis.id,
+        sum(len(rules) for rules in targets.values()),
+        len(targets),
+        rule_folder,
+    )
 
 
-def copy_rule(src: str, dst: str, rule_id: str) -> None:
-    """Copy the rule `rule_id` of the YAML rule file `src` into `dst`.
+def copy_rules(src: str, rules: dict[str, str]) -> None:
+    """Copy rules of the YAML rule file `src`, each to its own file.
 
-    A file holding a single rule is copied as is. From a file holding several rules,
-    only `rule_id` is written: copying the whole file would run its other rules too
+    Args:
+        src: rule file
+        rules: destination file -> id of the rule to write there
+
+    A file holding a single rule is copied as is. From a file holding several rules, each
+    destination gets only its rule: copying the whole file would run its other rules too
     (even if they are not in the rule pack), once per selected rule of that file.
     """
-    with open(src) as f:
-        content = safe_load(f)
-    rules = content.get("rules") if isinstance(content, dict) else None
-    if not isinstance(rules, list) or len(rules) <= 1:
-        copyfile(src, dst)
+    with open(src, encoding="utf-8") as f:
+        content = yaml.load(f, Loader=YAML_LOADER)
+    all_rules = content.get("rules") if isinstance(content, dict) else None
+    if not isinstance(all_rules, list) or len(all_rules) <= 1:
+        for dst in rules:
+            copyfile(src, dst)
         return
-    selected = [r for r in rules if isinstance(r, dict) and r.get("id") == rule_id]
-    with open(dst, "w") as f:
-        safe_dump({"rules": selected}, f, sort_keys=False, allow_unicode=True)
+    for dst, rule_id in rules.items():
+        selected = [r for r in all_rules if isinstance(r, dict) and r.get("id") == rule_id]
+        with open(dst, "w", encoding="utf-8") as f:
+            yaml.dump(
+                {"rules": selected}, f, Dumper=YAML_DUMPER, sort_keys=False, allow_unicode=True
+            )
 
 
 def vulnerabilities_sorted_by_severity(analysis):

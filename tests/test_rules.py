@@ -162,21 +162,27 @@ def test_sync_file_with_several_rules(client, workdir, db_context) -> None:
     assert after == {"multi-exec": rules["multi-exec"]}
 
 
-def test_copy_rule_keeps_only_the_selected_rule(tmp_path) -> None:
+def test_copy_rules_keeps_only_the_selected_rule(tmp_path) -> None:
     import yaml
 
-    from app.analysis.util import copy_rule
+    from app.analysis.util import copy_rules
 
     multi = tmp_path / "multi.yaml"
     multi.write_text(MULTI_RULES)
-    copy_rule(str(multi), str(tmp_path / "out.yaml"), "multi-compile")
+    copy_rules(
+        str(multi),
+        {str(tmp_path / "out.yaml"): "multi-compile", str(tmp_path / "out1.yaml"): "multi-exec"},
+    )
     rules = yaml.safe_load((tmp_path / "out.yaml").read_text())["rules"]
     assert [r["id"] for r in rules] == ["multi-compile"]
     assert rules[0]["pattern"] == "compile(...)"
+    assert [r["id"] for r in yaml.safe_load((tmp_path / "out1.yaml").read_text())["rules"]] == [
+        "multi-exec"
+    ]
     # A single-rule file is copied byte for byte
     single = tmp_path / "single.yaml"
     single.write_text("# comment kept\n" + MULTI_RULES.split("  - id: multi-compile")[0])
-    copy_rule(str(single), str(tmp_path / "out2.yaml"), "multi-exec")
+    copy_rules(str(single), {str(tmp_path / "out2.yaml"): "multi-exec"})
     assert (tmp_path / "out2.yaml").read_text() == single.read_text()
 
 
