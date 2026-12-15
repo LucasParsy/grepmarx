@@ -98,6 +98,14 @@ def async_scan(self, analysis_id, scans, exports):
     
         # SAST scan: invoke opengrep if scan selected
         if "SAST" in scans :
+            current_app.logger.info("[Analysis %i] Copying the rules of the selected rule packs", analysis.id)
+            try:
+                import_rules(analysis, analysis.rules_path)
+            except FileNotFoundError as e:
+                raise RuntimeError(
+                    f"Rule file not found ({e.filename}): synchronize the rules from the "
+                    "'Analysis rules' page"
+                ) from e
             files_to_scan, scan_path, project_rules_path, ignore = generate_opengrep_options(analysis)
             progress(analysis, 5)
             warnings += sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports)

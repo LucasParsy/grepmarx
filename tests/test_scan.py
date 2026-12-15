@@ -99,6 +99,47 @@ def test_scan_without_rule_pack_is_rejected(client, create_project, db_context) 
         assert db.session.get(Project, project_id).latest_snapshot.analyses == []
 
 
+def test_scan_refused_while_analyzing(client, rule_pack_id, create_project, db_context) -> None:
+    """A second launch (double click, another user) while a scan runs creates nothing."""
+    from app import db
+    from app.analysis.models import Analysis
+    from app.constants import STATUS_ANALYZING
+    from app.projects.models import Project
+
+    project_id = create_project("double-launch")
+    with db_context():
+        snapshot = db.session.get(Project, project_id).latest_snapshot
+        db.session.add(Analysis(snapshot=snapshot, status=STATUS_ANALYZING))
+        db.session.commit()
+    response = client.post(
+        "/analysis/scans/launch",
+        data={"project_id": str(project_id), "scans": ["SAST"], "rule_packs": [str(rule_pack_id)]},
+    )
+    assert response.status_code == 302
+    with db_context():
+        assert len(db.session.get(Project, project_id).latest_snapshot.analyses) == 1
+
+
+def test_missing_rule_file_fails_the_scan(client, rule_pack_id, create_project, db_context,
+                                          monkeypatch, tmp_path) -> None:
+    """The worker copies the rules: a missing rule file ends the analysis in error, with a hint."""
+    from app import db
+    from app.constants import STATUS_ERROR
+    from app.projects.models import Project
+
+    monkeypatch.setattr("app.analysis.util.RULES_PATH", str(tmp_path))  # no rule file there
+    project_id = create_project("missing-rule")
+    response = client.post(
+        "/analysis/scans/launch",
+        data={"project_id": str(project_id), "scans": ["SAST"], "rule_packs": [str(rule_pack_id)]},
+    )
+    assert response.status_code == 302
+    with db_context():
+        analysis = db.session.get(Project, project_id).latest_analysis
+        assert analysis.status == STATUS_ERROR
+        assert "synchronize the rules" in analysis.error_message
+
+
 def test_new_scan_page(client, rule_pack_id, create_project) -> None:
     project_id = create_project("new-scan-page")
     response = client.get(f"/analysis/scans/new/{project_id}")

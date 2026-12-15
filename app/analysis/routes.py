@@ -6,7 +6,6 @@ Copyright (c) 2021 - present Orange Cyberdefense
 import json
 import os
 import time
-from shutil import rmtree
 import csv
 
 import chardet
@@ -42,7 +41,6 @@ from app.analysis.models import (
 )
 from app.analysis.util import (
     async_scan,
-    import_rules,
     md2html,
     progress,
     remove_analysis,
@@ -123,6 +121,10 @@ def scans_launch():
         SelectChoice("Appinspector"),
     ]
     scan_form.exports.choices = [SelectChoice("SARIF"), SelectChoice("TEXT")]
+    # One analysis at a time per project (a second click on "Launch scan", two users)
+    if project.status == STATUS_ANALYZING:
+        flash("An analysis of this project is already running.", "error")
+        return redirect(url_for("projects_blueprint.projects_list"))
     # Form is valid
     if scan_form.validate_on_submit():
         # Need at least one rule pack
@@ -141,19 +143,8 @@ def scans_launch():
         )
         db.session.add(analysis)
         db.session.flush()  # assigns analysis.id, used in its path
-        # Copy all applicable rules in the analysis folder
-        try:
-            import_rules(analysis, analysis.rules_path)
-        except FileNotFoundError:
-            rmtree(analysis.path, ignore_errors=True)
-            db.session.rollback()
-            flash(
-                "There was an issue while getting the rules for this analysis. Please synchronize the rules from the 'Analysis rules' page.",
-                "error",
-            )
-            return scans_new(project_id=project.id, scan_form=scan_form)
         os.makedirs(analysis.reports_path, exist_ok=True)
-        # Start celery asynchronous scan
+        # Start celery asynchronous scan (the worker copies the rules: seconds for large packs)
         analysis.status = STATUS_ANALYZING
         progress(analysis, -1) # -1 is pending state
         current_app.logger.info("New analysis queued (project.id=%i)", project.id)
