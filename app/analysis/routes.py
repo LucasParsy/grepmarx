@@ -65,6 +65,8 @@ from app.rules.models import RulePack
 @login_required
 def scans_new(project_id, scan_form=None):
     project = Project.query.filter_by(id=project_id).first_or_404()
+    if not has_access(current_user, project):
+        return render_template("403.html"), 403
     if scan_form is None:
         scan_form = ScanForm(project_id=project.id)
     # Dynamically adds choices for multiple selection fields

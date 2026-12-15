@@ -195,7 +195,7 @@ def test_history_of_scanned_project(client, scanned_project) -> None:
 def test_versions_need_project_access(
     client, anonymous_client, login, two_versions, db_context
 ) -> None:
-    """A user outside the project's teams can't upload, download or delete versions."""
+    """A user outside the project's teams can't open its pages, upload, download or delete versions."""
     from app import db
     from app.base.models import Team, User
     from app.constants import STATUS_FINISHED
@@ -225,6 +225,8 @@ def test_versions_need_project_access(
     project_id = two_versions["project_id"]
     assert _upload(anonymous_client, project_id, make_zip(NEW_VERSION_FILES)).status_code == 403
     for url in (
+        f"/projects/{project_id}",
+        f"/analysis/scans/new/{project_id}",
         f"/projects/snapshots/{two_versions['first']}/download_sources",
         f"/projects/analyses/{analysis_id}/download_logs",
         f"/projects/analyses/{analysis_id}/download_sarif_export",
