@@ -2,7 +2,7 @@ from sys import exit
 
 from decouple import config
 
-from app import create_app
+from app import celery, create_app
 from app.config import config_dict
 
 DEBUG = config("DEBUG", default=True, cast=bool)
@@ -14,3 +14,7 @@ except KeyError:
 
 app = create_app(app_config)
 app.app_context().push()
+
+# `celery -A app.celery_worker.celery worker`: this module creates the Flask app (the tasks
+# need its context), and exposes the Celery instance that create_app() configured.
+__all__ = ["app", "celery"]
