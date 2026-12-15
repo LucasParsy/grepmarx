@@ -85,7 +85,7 @@ def test_repository_form_rejects_empty_values(client, db_context) -> None:
     with db_context():
         assert RuleRepository.query.count() == count
 
-
+@pytest.mark.network
 def test_ldap_configuration_and_failed_login(client, anonymous_client, db_context) -> None:
     from app.administration.models import LdapConfiguration
 
