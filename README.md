@@ -238,6 +238,9 @@ Two tools compare a git revision with the working tree, for changes that should 
 see: `tools/compare/compare.sh [REV]` diffs the HTML of every page and download, and
 `tools/ui-check/ui-check.sh [REV]` loads the pages in headless chromium (JS errors, failed requests,
 tables, charts, side-by-side screenshots; needs chromium and Node.js, both in the devcontainer).
+For changes with a database migration, `tools/compare/upgrade-check.sh [REV]` fills a database and
+`data/` folder with REV, upgrades them with the working tree, then checks the schema and compares
+every page of that data as rendered before and after the upgrade.
 
 ## Credits & Links
 

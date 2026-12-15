@@ -67,6 +67,13 @@ pytest -p no:cacheprovider --run-network   # + git clone test
 - For changes that shouldn't alter output (upgrades, refactors):
   `tools/compare/compare.sh [--pg] [REV]` diffs every page/download between REV and the
   working tree (`--pg`: PostgreSQL + real worker + git clone). Exit 0 = identical.
+- For changes with a migration: `tools/compare/upgrade-check.sh [--pg] [REV]` makes data
+  with REV (harness, kept), crawls every page reachable from `/` with REV (`crawl.py`),
+  upgrades with the working tree (`flask db upgrade` + `data/`), checks the schema against
+  the models, crawls again and diffs both crawls. Exit 0 = upgrade ok and identical pages;
+  expected differences are reviewed like `compare.sh`'s. URLs built by page scripts are
+  listed in `crawl.py` `JS_LINKS`, GET routes with side effects in `DENY`: update them with
+  new pages.
 - For frontend changes (JS/CSS libraries, templates, page scripts):
   `tools/ui-check/ui-check.sh [REV]` loads ~16 pages of REV and of the working tree in
   headless chromium (devcontainer image: `chromium`; puppeteer-core installed on first run)
@@ -135,7 +142,7 @@ pytest -p no:cacheprovider --run-network   # + git clone test
   from the original project's revisions aren't upgraded. Never use the ORM models in a
   migration (they describe the latest schema): use `op`/`sa.table()`/SQL. Migrations keep
   existing data and may move files under `data/` (paths relative to the cwd, as
-  `0002_snapshots` does).
+  `0002_snapshots` does); check a data conversion with `upgrade-check.sh` (Testing).
 - A scanner failure doesn't fail the scan: opengrep timeouts, depscan errors/timeouts/no
   SBOM and AppInspector timeouts/missing report become warnings in
   `Project.error_message` on a *finished* project (yellow "Done" badge, dashboard
