@@ -449,7 +449,9 @@ def test_sarif_export(client, scanned_project) -> None:
     sarif = json.loads(response.data)
     results = [result for run in sarif["runs"] for result in run["results"]]
     assert len(results) == 1
-    assert results[0]["ruleId"].endswith(SAMPLE_RULE_ID)
+    assert results[0]["ruleId"] == SAMPLE_RULE_ID
+    uri = results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "src/app.py"
 
 
 def test_sources_download(client, scanned_project) -> None:
@@ -464,7 +466,7 @@ def test_scan_log_download(client, scanned_project) -> None:
     assert response.status_code == 200
     log = response.get_data(as_text=True)
     assert "2 files to scan after applying ignore list (1 ignored)" in log
-    assert "Found 1 opengrep results" in log
+    assert "Loading 1 SAST results in database" in log
 
 
 # --- removal ------------------------------------------------------------------

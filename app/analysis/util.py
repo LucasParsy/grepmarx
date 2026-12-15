@@ -18,6 +18,11 @@ from packageurl import PackageURL
 from yaml import safe_dump, safe_load
 
 from app import celery, db
+from app.analysis.detections import (
+    Detection,
+    clean_report_paths,
+    opengrep_json_to_detections,
+)
 from app.analysis.models import (
     Analysis,
     AppInspector,
@@ -36,12 +41,10 @@ from app.constants import (
     DEPSCAN,
     DEPSCAN_DEFAULT_VDB_HOME,
     DEPSCAN_TIMEOUT,
-    EXTRACT_FOLDER_NAME,
     INSIGHTS_MAPPING,
     OPENGREP,
     OPENGREP_MAX_FILES,
     OPENGREP_TIMEOUT,
-    PROJECTS_SRC_PATH,
     RULE_EXTENSIONS,
     RULES_PATH,
     SEVERITY_CRITICAL,
@@ -49,14 +52,12 @@ from app.constants import (
     SEVERITY_INFO,
     SEVERITY_LOW,
     SEVERITY_MEDIUM,
-    SNAPSHOTS_FOLDER,
     STATUS_ABORTED,
     STATUS_ANALYZING,
     STATUS_ERROR,
     STATUS_FINISHED,
 )
 from app.projects.util import update_project_summary
-from app.rules.util import generate_severity
 
 ##
 ## Analysis utils
@@ -270,8 +271,13 @@ def sast_scan(
             timed_out_chunks += 1
             unscanned_files += len(files_chunk)
             continue
+        for fmt in ("sarif", "text"):
+            if fmt in outputs:
+                clean_report_paths(outputs[fmt], project_rules_path, scan_path)
         # Load results into the analysis object
-        load_sast_scan_results(analysis, res)
+        if res:
+            detections = opengrep_json_to_detections(json.loads(res), project_rules_path, scan_path)
+            load_sast_scan_results(analysis, detections)
     current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
     if timed_out_chunks:
         return [
@@ -339,147 +345,58 @@ def opengrep_invoke(
     return result
 
 
-def load_sast_scan_results(analysis, opengrep_output):
-    """Populate an Analysis object with the result of a Opengrep scan.
-
-    Args:
-        analysis (Analysis): corresponding analysis
-        opengrep_output (str): Opengrep JSON output as string
+def load_sast_scan_results(analysis: Analysis, detections: list[Detection]) -> None:
+    """Store SAST detections in the analysis: one Vulnerability per rule (created at its
+    first detection, holding the rule's metadata), one Occurence per detection.
     """
-    # vulns = list()
-    current_app.logger.info("[Analysis %i] Loading opengrep results in database", analysis.id)
-    if opengrep_output != "":
-        json_result = json.loads(opengrep_output)
-        if json_result is not None:
-            # Ignore errors, focus on results
-            if "results" in json_result:
-                results = json_result["results"]
-                current_app.logger.info(
-                    "[Analysis %i] Found %i opengrep results", analysis.id, len(results)
-                )
-                for c_result in results:
-                    title = c_result["check_id"].split(".")[-1]
-                    # Is it a new vulnerability or another occurence of a known one?
-                    e_vulns = [v for v in analysis.vulnerabilities if v.title == title]
-                    if len(e_vulns) == 0:
-                        # Create a new vulnerability
-                        n_vuln = load_vulnerability(title, c_result)
-                        n_vuln.occurences.append(load_occurence(c_result))
-                        analysis.vulnerabilities.append(n_vuln)
-                    else:
-                        # Add an occurence to an existing vulnerability
-                        e_vuln = e_vulns[0]
-                        e_vuln.occurences.append(load_occurence(c_result))
-
-
-def load_vulnerability(title, sast_result):
-    """Create a vulnerability object from a 'result' element of opengrep JSON results.
-
-    Args:
-        title (string): finding's title
-        sast_result (dict): 'result' elements with its properties
-
-    Returns:
-        Vulnerability: fully populated vulnerability
-    """
-    vuln = Vulnerability(title=title)
-    extra = sast_result["extra"]
-    if "message" in extra:
-        vuln.description = extra["message"]
-    if "metadata" in extra:
-        metadata = extra["metadata"]
-        if "cwe" in metadata:
-            # There may be multiple CWE ids
-            if type(metadata["cwe"]) is list:
-                vuln.cwe = str(metadata["cwe"][0])
-            else:
-                vuln.cwe = str(metadata["cwe"])
-        if "owasp" in metadata:
-            # There may be multiple OWASP ids (eg. 2017, 2021...)
-            if type(metadata["owasp"]) is list:
-                vuln.owasp = metadata["owasp"][0]
-            else:
-                vuln.owasp = metadata["owasp"]
-        # Add impact, likelihood and confidence if present
-        if "impact" in metadata:
-            vuln.impact = metadata["impact"]
-        if "likelihood" in metadata:
-            vuln.likelihood = metadata["likelihood"]
-        if "confidence" in metadata:
-            vuln.confidence = metadata["confidence"]
-        if "references" in metadata:
-            vuln.references = " ".join(metadata["references"])
-        # Replace rule level/severity by a calculated one
-        vuln.severity = extra["severity"]
-        generate_severity(vuln)
-    return vuln
-
-
-def load_occurence(sast_result):
-    """Create an occurence object from a 'result' element of opengrep JSON results.
-
-    Args:
-        sast_result (dict): 'result' elements with its properties
-
-    Returns:
-        Occurence: fully populated occurence
-    """
-    pattern = (
-        PROJECTS_SRC_PATH
-        + r"[\/]?\d+[\/]"
-        + SNAPSHOTS_FOLDER
-        + r"[\/]\d+[\/]"
-        + EXTRACT_FOLDER_NAME
-        + "[\\/]?"
+    current_app.logger.info(
+        "[Analysis %i] Loading %i SAST results in database", analysis.id, len(detections)
     )
-    clean_path = re.sub(pattern, "", sast_result["path"])
-    occurence = Occurence(file_path=clean_path, match_string=sast_result["extra"]["lines"])
+    vulnerabilities = {v.title: v for v in analysis.vulnerabilities}
+    for detection in detections:
+        vulnerability = vulnerabilities.get(detection.rule_id)
+        if vulnerability is None:
+            vulnerability = load_vulnerability(detection)
+            analysis.vulnerabilities.append(vulnerability)
+            vulnerabilities[detection.rule_id] = vulnerability
+        vulnerability.occurences.append(load_occurence(detection))
+
+
+def load_vulnerability(detection: Detection) -> Vulnerability:
+    """Vulnerability (rule-level information) of a detection; the first CWE and OWASP
+    entries are kept."""
+    return Vulnerability(
+        title=detection.rule_id,
+        description=detection.message,
+        severity=detection.severity,
+        impact=detection.impact,
+        likelihood=detection.likelihood,
+        confidence=detection.confidence,
+        cwe=detection.cwe[0] if detection.cwe else None,
+        owasp=detection.owasp[0] if detection.owasp else None,
+        references=" ".join(detection.references) if detection.references else None,
+    )
+
+
+def load_occurence(detection: Detection) -> Occurence:
+    """Occurence (location, matched lines, taint trace) of a detection."""
+    occurence = Occurence(file_path=detection.file_path, match_string=detection.snippet)
     occurence.position = Position(
-        line_start=sast_result["start"]["line"],
-        line_end=sast_result["end"]["line"],
-        column_start=sast_result["start"]["col"],
-        column_end=sast_result["end"]["col"],
+        line_start=detection.line_start,
+        line_end=detection.line_end,
+        column_start=detection.column_start,
+        column_end=detection.column_end,
     )
-    # Handle dataflow in case of taint mode rule
-    if "extra" in sast_result and "dataflow_trace" in sast_result["extra"]:
-        occurence.dataflow = []
-        current_dataflow = sast_result["extra"]["dataflow_trace"]
-        # Taint source
-        if "taint_source" in current_dataflow:
-            taint_source = current_dataflow["taint_source"][1]
-            occurence.dataflow.append(
-                DataflowPosition(
-                    content=taint_source[1],
-                    line_start=taint_source[0]["start"]["line"],
-                    line_end=taint_source[0]["end"]["line"],
-                    column_start=taint_source[0]["start"]["col"],
-                    column_end=taint_source[0]["end"]["col"],
-                )
-            )
-        # Intermediate variables
-        if "intermediate_vars" in current_dataflow:
-            for c_var in current_dataflow["intermediate_vars"]:
-                occurence.dataflow.append(
-                    DataflowPosition(
-                        content=c_var["content"],
-                        line_start=c_var["location"]["start"]["line"],
-                        line_end=c_var["location"]["end"]["line"],
-                        column_start=c_var["location"]["start"]["col"],
-                        column_end=c_var["location"]["end"]["col"],
-                    )
-                )
-        # Taint sink
-        if "taint_sink" in current_dataflow:
-            taint_sink = current_dataflow["taint_sink"][1]
-            occurence.dataflow.append(
-                DataflowPosition(
-                    content=taint_sink[1],
-                    line_start=taint_sink[0]["start"]["line"],
-                    line_end=taint_sink[0]["end"]["line"],
-                    column_start=taint_sink[0]["start"]["col"],
-                    column_end=taint_sink[0]["end"]["col"],
-                )
-            )
+    occurence.dataflow = [
+        DataflowPosition(
+            content=step.content,
+            line_start=step.line_start,
+            line_end=step.line_end,
+            column_start=step.column_start,
+            column_end=step.column_end,
+        )
+        for step in detection.dataflow
+    ]
     return occurence
 
 

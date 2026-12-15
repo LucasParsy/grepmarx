@@ -65,7 +65,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 92 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 97 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -123,6 +123,13 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   `detail`), the affected version is a range (version from the purl), insights are joined
   by a literal `\n`, component properties (`SrcFile`) are only in the SBOM
   (`sbom-<type>.cdx.json`, merged by `merge_sbom_properties()`).
+- SAST results: `sast_scan()` reads opengrep's JSON (its SARIF lacks impact/likelihood, used for
+  the severity, sorts CWE/OWASP and hides references in markdown) and converts it with
+  `analysis/detections.py` into tool-independent `Detection` records, which the loader stores; a
+  future tool gets its own converter to the same record. opengrep prefixes rule ids with the
+  `--config` folder relative to the cwd, dotted (`data.projects.1.….rules.<id>`): stripped in the
+  records and in the SARIF / text exports (`clean_report_paths()`). opengrep 2.x writes
+  `dataflow_trace` as a list of steps (`kind` source / through / sink, nested `children`).
 - Rules sync / `/rules/add` validate with `opengrep scan --validate --json` (one call per
   repository folder, ~1–3 s): valid config = exit 0 and *empty* stdout; most errors carry
   `path`, rule parse errors (invalid pattern) only a dotted `rule_id`
