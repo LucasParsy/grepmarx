@@ -26,6 +26,7 @@ from app.constants import (
     SEVERITY_HIGH,
     SEVERITY_LOW,
     SEVERITY_MEDIUM,
+    STATUS_ANALYZING,
 )
 from app.projects.models import LanguageLinesCount, Project, ProjectLinesCount, Snapshot
 from app.rules.models import SupportedLanguage
@@ -47,6 +48,36 @@ def remove_project(project):
         rmtree(project.path)
     db.session.delete(project)
     db.session.commit()
+
+
+def remove_snapshot(snapshot: Snapshot) -> str:
+    """Delete a snapshot, its analyses and their files, then refresh the project summary.
+
+    Refused (nothing deleted) for the project's only snapshot, which goes with the project,
+    and while one of its analyses is running.
+
+    Returns:
+        "" on success, else the reason of the refusal.
+    """
+    project = snapshot.project
+    if len(project.snapshots) <= 1:
+        return "A project keeps at least one version: delete the project instead."
+    if any(analysis.status == STATUS_ANALYZING for analysis in snapshot.analyses):
+        return "An analysis of this version is running: stop it first."
+    if os.path.isdir(snapshot.path):
+        rmtree(snapshot.path)
+    project.snapshots.remove(snapshot)  # delete-orphan: deletes it, and the list stays current
+    update_project_summary(project)
+    db.session.commit()
+    return ""
+
+
+def update_project_summary(project: Project) -> None:
+    """Set the project's ``occurences_count`` and ``risk_level`` from its latest analysis.
+    """
+    analysis = project.latest_analysis
+    project.occurences_count = count_occurences(analysis) if analysis else 0
+    project.risk_level = calculate_risk_level(analysis) if analysis else 0
 
 
 def add_snapshot(project: Project, archive: FileStorage, creator: User) -> tuple[Snapshot | None, str]:

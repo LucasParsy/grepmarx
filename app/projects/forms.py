@@ -19,6 +19,20 @@ class ProjectForm(FlaskForm):
     team = SelectField("team", id="team")
 
 
+class SnapshotForm(FlaskForm):
+    """Upload of a new version of a project's sources."""
+
+    source_archive = FileField(
+        "Source archive",
+        id="snapshot-source-archive",
+        validators=[FileRequired(), FileAllowed(["zip"], "Zip archives only")],
+    )
+
+
+class ConfirmForm(FlaskForm):
+    """Empty form: its CSRF token protects POST actions (deletions) sent from a page."""
+
+
 class XLSExportForm(FlaskForm):
     choice = RadioField(
         "Filter findings to export",

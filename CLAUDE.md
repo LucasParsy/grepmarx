@@ -61,7 +61,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 80 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 90 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -96,7 +96,9 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   `extract/`) and its `analyses/<a>/` (`reports/`, `rules/`, `exports/`, `scan.log`); use the
   `path` properties of the models, never rebuild these paths. Pages showing one result use
   `Project.latest_snapshot` / `latest_analysis`; `Project.status` / `error_message` are
-  those of the latest analysis.
+  those of the latest analysis. `Project.occurences_count` / `risk_level` cache the latest
+  analysis: call `update_project_summary()` whenever the latest snapshot or analysis changes
+  (upload, deletion, scan end).
 - Project status: `STATUS_FINISHED = 1`, `STATUS_ANALYZING = 2`. Unauthenticated
   requests get a 403 page, not a redirect. `User.role` is a string ("0"/"1").
 - PostgreSQL: keep **psycopg2** and name it in URLs (`postgresql+psycopg2://`).
@@ -123,6 +125,10 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   (`<folder relative to cwd, dotted>.<id>`); "Semgrep match found" errors are lint advice,
   ignored. Non-rule YAML (no `rules:` key) is reported invalid by opengrep but skipped by
   grepmarx before. If opengrep can't run, rules are imported unvalidated (warning).
+- CSRF: forms render their token with `form.hidden_tag()`. The suite runs with
+  `WTF_CSRF_ENABLED=False`, where `form.csrf_token` doesn't exist (calling it fails);
+  `test_deletions_need_csrf_token` turns it back on. Deletions on the project page are POST
+  forms carrying `ConfirmForm`'s token.
 - WTForms 3.3: choices are `SelectChoice` objects; templates read
   `choice.value` / `choice.label` (tuple unpacking breaks).
 - Frontend libraries are vendored (no npm build) in `app/base/static/assets/plugins/`, only

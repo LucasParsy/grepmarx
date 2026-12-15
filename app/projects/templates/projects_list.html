@@ -233,6 +233,12 @@
                                                             </a>
                                                             <div class="dropdown-divider"></div>
                                                 {% endif %}            
+                                                            {% if c_project.status != 1 %}
+                                                            <a class="dropdown-item" href="/projects/{{ c_project.id }}">
+                                                                <i title="Project dashboard" class="far fa-chart-bar"></i>
+                                                                Dashboard and history
+                                                            </a>
+                                                            {% endif %}
                                                             <a class="dropdown-item"
                                                                 href="/projects/{{ c_project.id }}/download_sources">
                                                                 <i title="Dependencies" class="far fa-file-zipper"></i>

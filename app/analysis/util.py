@@ -61,10 +61,7 @@ from app.constants import (
     STATUS_FINISHED,
     INSIGHTS_MAPPING,
 )
-from app.projects.util import (
-    calculate_risk_level,
-    count_occurences,
-)
+from app.projects.util import update_project_summary
 from app.rules.util import generate_severity
 from collections import defaultdict
 
@@ -140,8 +137,7 @@ def async_scan(self, analysis_id, scans, exports):
     analysis.finished_on = datetime.now()
     analysis.task_id = ""
     # Update project properties
-    analysis.project.occurences_count = count_occurences(analysis)
-    analysis.project.risk_level = calculate_risk_level(analysis)
+    update_project_summary(analysis.project)
     db.session.commit()
     current_app.logger.info(
         "[Analysis %i] Analysis ended for project '%s' (project id=%i)",
@@ -149,6 +145,24 @@ def async_scan(self, analysis_id, scans, exports):
         analysis.project.name,
         analysis.project.id,
     )
+
+def remove_analysis(analysis: Analysis) -> str:
+    """Delete an analysis, its results and its files
+    Refused (nothing deleted) while the analysis is running.
+
+    Returns:
+        "" on success, else the reason of the refusal.
+    """
+    if analysis.status == STATUS_ANALYZING:
+        return "This analysis is running: stop it first."
+    project = analysis.project
+    if os.path.isdir(analysis.path):
+        rmtree(analysis.path)
+    analysis.snapshot.analyses.remove(analysis)  # delete-orphan: deletes it
+    update_project_summary(project)
+    db.session.commit()
+    return ""
+
 
 def stop_analysis(analysis):
     task_id = analysis.task_id

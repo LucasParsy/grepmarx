@@ -39,6 +39,22 @@ exploitable, making the application less vulnerable to attacks." %}
 that could compromise the confidentiality, integrity, or availability of the system or its data." %}
 {% endif %}
 
+{% macro analysis_status_badge(analysis) -%}
+{% if analysis.status == 1 and analysis.error_message %}
+<span class="badge bg-warning p-2 scan-warning" title="{{ analysis.error_message }}">Done <i class="fas fa-triangle-exclamation"></i></span>
+{% elif analysis.status == 1 %}
+<span class="badge bg-success p-2">Done</span>
+{% elif analysis.status == 2 %}
+<span class="badge bg-primary p-2">Analyzing</span>
+{% elif analysis.status == 3 %}
+<span class="badge bg-danger p-2" title="{{ analysis.error_message }}">Error</span>
+{% elif analysis.status == 5 %}
+<span class="badge bg-danger p-2">Aborted</span>
+{% else %}
+<span class="badge bg-secondary p-2">New</span>
+{% endif %}
+{%- endmacro %}
+
 {% block content %}
 
 <!-- Content Wrapper. Contains page content -->
@@ -49,6 +65,12 @@ that could compromise the confidentiality, integrity, or availability of the sys
             <div class="row mb-2">
                 <div class="col-sm-6">
                     <h1>Project dashboard - {{ project.name }}</h1>
+                    {% if project.status != 2 %}
+                    <button type="button" class="btn btn-default btn-sm mt-2" data-toggle="modal"
+                        data-target="#upload-snapshot">
+                        <i class="fas fa-upload"></i> Upload new version
+                    </button>
+                    {% endif %}
                 </div>
                 <div class="col-sm-6">
                     <ol class="breadcrumb float-sm-right">
@@ -63,6 +85,17 @@ that could compromise the confidentiality, integrity, or availability of the sys
 
     <!-- Main content -->
     <section class="content">
+        {%- if not project.latest_analysis %}
+        <div class="callout callout-info">
+            <h5><i class="fas fa-circle-info text-info"></i> The latest version is not scanned yet</h5>
+            <p>
+                {{ project.latest_snapshot.archive_filename }}, uploaded on
+                {{ project.latest_snapshot.created_on.strftime('%Y-%m-%d %H:%M') }}.
+                <a href="/analysis/scans/new/{{ project.id }}">Scan it now</a>; the results of
+                previous versions are in the history below.
+            </p>
+        </div>
+        {%- endif %}
         {%- if project.status == 1 and project.error_message %}
         <div class="callout callout-warning scan-warning">
             <h5><i class="fas fa-triangle-exclamation text-warning"></i> The last scan is incomplete</h5>
@@ -388,8 +421,168 @@ that could compromise the confidentiality, integrity, or availability of the sys
 
         </div>
 
+        <div class="row">
+            <div class="col-12">
+                <div class="card card-default">
+                    <div class="card-header">
+                        <h3 class="card-title">History</h3>
+                        <div class="card-tools">
+                            <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Collapse">
+                                <i class="fas fa-minus"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <table id="history-table" class="table table-sm table-bordered mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Version</th>
+                                    <th>Sources</th>
+                                    <th>Analysis</th>
+                                    <th>Status</th>
+                                    <th>Findings</th>
+                                    <th>Vulnerable dependencies</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% set severities = [("critical", "danger"), ("high", "orange"), ("medium", "warning"), ("low", "info"), ("info", "secondary")] %}
+                                {% for snapshot in project.snapshots | reverse %}
+                                {% set version_number = project.snapshots | length - loop.index0 %}
+                                {% set rows = (snapshot.analyses | reverse | list) or [None] %}
+                                {% for analysis in rows %}
+                                <tr class="snapshot-{{ snapshot.id }}">
+                                    {% if loop.first %}
+                                    <td rowspan="{{ rows | length }}" class="align-middle">
+                                        <strong>#{{ version_number }}</strong><br />
+                                        <small class="text-muted">
+                                            {{ snapshot.created_on.strftime('%Y-%m-%d %H:%M') }}
+                                            {% if snapshot.creator %}by {{ snapshot.creator.username }}{% endif %}
+                                        </small>
+                                    </td>
+                                    <td rowspan="{{ rows | length }}" class="align-middle">
+                                        {{ snapshot.archive_filename | truncate(32, True) }}<br />
+                                        <small class="text-muted">
+                                            {{ snapshot.lines_count.total_code_count if snapshot.lines_count else 0 }} lines of code
+                                        </small>
+                                        <div class="mt-1">
+                                            <a class="btn btn-default btn-xs"
+                                                href="/projects/snapshots/{{ snapshot.id }}/download_sources"
+                                                title="Download the source archive">
+                                                <i class="far fa-file-zipper"></i>
+                                            </a>
+                                            {% if project.snapshots | length > 1 %}
+                                            <form class="d-inline" method="post"
+                                                action="/projects/snapshots/{{ snapshot.id }}/remove"
+                                                onsubmit="return confirm('Delete version #{{ version_number }}, its analyses and their files? This operation is irreversible.');">
+                                                {{ confirm_form.hidden_tag() }}
+                                                <button type="submit" class="btn btn-default btn-xs text-danger"
+                                                    title="Delete this version">
+                                                    <i class="fas fa-trash"></i>
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                        </div>
+                                    </td>
+                                    {% endif %}
+                                    {% if analysis %}
+                                    <td class="align-middle">
+                                        {{ analysis.started_on.strftime('%Y-%m-%d %H:%M') if analysis.started_on else "" }}
+                                        {% if analysis.started_on and analysis.finished_on %}
+                                        <br /><small class="text-muted">{{ ((analysis.finished_on - analysis.started_on) | string).split('.', 2)[0] }}</small>
+                                        {% endif %}
+                                    </td>
+                                    <td class="align-middle">{{ analysis_status_badge(analysis) }}</td>
+                                    <td class="align-middle">
+                                        {% for severity, color in severities %}
+                                        {% set count = analysis.vulnerabilities | selectattr("severity", "equalto", severity) | list | length %}
+                                        {% if count %}<span class="badge bg-{{ color }}" title="{{ severity | capitalize }}">{{ count }}</span>{% endif %}
+                                        {% endfor %}
+                                    </td>
+                                    <td class="align-middle">{{ analysis.vulnerable_dependencies | length }}</td>
+                                    <td class="align-middle text-nowrap">
+                                        {% if analysis.status != 2 %}
+                                        <a class="btn btn-default btn-xs" href="/analysis/workbench/{{ analysis.id }}" title="Workbench">
+                                            <i class="fas fa-laptop-code"></i>
+                                        </a>
+                                        <a class="btn btn-default btn-xs" href="/analysis/dependencies/{{ analysis.id }}" title="Dependencies">
+                                            <i class="fas fa-sitemap"></i>
+                                        </a>
+                                        {% if analysis.appinspector %}
+                                        <a class="btn btn-default btn-xs" href="/analysis/inspector/{{ analysis.appinspector.id }}" title="Inspector">
+                                            <i class="fas fa-list"></i>
+                                        </a>
+                                        {% endif %}
+                                        <a class="btn btn-default btn-xs" href="/projects/analyses/{{ analysis.id }}/download_sarif_export" title="Download the SARIF report">
+                                            <i class="fas fa-file"></i>
+                                        </a>
+                                        {% endif %}
+                                        <a class="btn btn-default btn-xs" href="/projects/analyses/{{ analysis.id }}/download_logs" title="Download the scan log">
+                                            <i class="far fa-file-lines"></i>
+                                        </a>
+                                        {% if analysis.status != 2 %}
+                                        <form class="d-inline" method="post" action="/analysis/{{ analysis.id }}/remove"
+                                            onsubmit="return confirm('Delete this analysis, its results and its files? This operation is irreversible.');">
+                                            {{ confirm_form.hidden_tag() }}
+                                            <button type="submit" class="btn btn-default btn-xs text-danger" title="Delete this analysis">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </form>
+                                        {% endif %}
+                                    </td>
+                                    {% else %}
+                                    <td colspan="5" class="align-middle text-muted">
+                                        Not scanned
+                                        {% if snapshot == project.latest_snapshot %}
+                                        &mdash; <a href="/analysis/scans/new/{{ project.id }}">scan now</a>
+                                        {% endif %}
+                                    </td>
+                                    {% endif %}
+                                </tr>
+                                {% endfor %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
     </section>
 </div>
+
+<!-- Upload new version modal -->
+<div class="modal fade" id="upload-snapshot" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <form method="post" action="/projects/{{ project.id }}/snapshots/add" enctype="multipart/form-data"
+                onsubmit="this.querySelector('button[type=submit]').disabled = true;">
+                {{ snapshot_form.hidden_tag() }}
+                <div class="modal-header">
+                    <h5 class="modal-title">Upload a new version of {{ project.name }}</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                        <span aria-hidden="true">×</span>
+                    </button>
+                </div>
+                <div class="modal-body m-3">
+                    <p>
+                        The archive becomes the project's latest version; previous versions and their
+                        analyses are kept in the history. The scan form opens after the upload.
+                    </p>
+                    <div class="form-group">
+                        {{ snapshot_form.source_archive.label }}
+                        {{ snapshot_form.source_archive(class="form-control-file", accept=".zip") }}
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <button type="button" class="btn btn-outline btn-default" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fas fa-upload"></i> Upload</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<!-- End upload new version modal -->
 
 <!-- XLS Export Modal -->
 <div class="modal fade" id="confirm-xls-export" tabindex="-1" role="dialog" aria-hidden="true">

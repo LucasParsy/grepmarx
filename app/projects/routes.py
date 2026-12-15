@@ -22,13 +22,15 @@ from flask_login import current_user, login_required
 from wtforms import SelectChoice
 
 from app import db
-from app.constants import LANGUAGES_DEVICONS
+from app.constants import LANGUAGES_DEVICONS, STATUS_ANALYZING
 from app.base import util
 from app.projects import blueprint
-from app.projects.forms import ProjectForm, XLSExportForm
-from app.projects.models import Project
+from app.projects.forms import ConfirmForm, ProjectForm, SnapshotForm, XLSExportForm
+from app.projects.models import Project, Snapshot
 from app.projects.util import (
     add_snapshot,
+    remove_snapshot,
+    update_project_summary,
     generate_xls,
     has_access,
     remove_project,
@@ -38,6 +40,7 @@ from app.projects.util import (
     get_user_projects_ids,
 )
 from app.base.models import Team
+from app.analysis.models import Analysis
 
 
 @blueprint.route("/projects")
@@ -111,7 +114,61 @@ def projects_dashboard(project_id):
         appinspector=appinspector,
         segment="projects",
         form=form,
+        snapshot_form=SnapshotForm(),
+        confirm_form=ConfirmForm(),
     )
+
+
+@blueprint.route("/projects/<project_id>/snapshots/add", methods=["POST"])
+@login_required
+def snapshots_add(project_id):
+    """Store an uploaded archive as a new version of the project, then open the scan form."""
+    project = Project.query.filter_by(id=project_id).first_or_404()
+    if not has_access(current_user, project):
+        return render_template("403.html"), 403
+    dashboard = url_for("projects_blueprint.projects_dashboard", project_id=project.id)
+    # The running scan would no longer be the project's latest analysis (status, stop button)
+    if project.status == STATUS_ANALYZING:
+        flash("An analysis of this project is running: wait for it or stop it first.", "error")
+        return redirect(dashboard)
+    form = SnapshotForm()
+    if not form.validate_on_submit():
+        flash(util.print_form_erros(form.errors), "error")
+        return redirect(dashboard)
+    snapshot, msg = add_snapshot(project, form.source_archive.data, current_user)
+    if snapshot is None:
+        flash(f"Invalid archive: {msg}", "error")
+        return redirect(dashboard)
+    # The project summary now describes the new, unscanned version
+    update_project_summary(project)
+    db.session.commit()
+    current_app.logger.info(
+        "New snapshot uploaded (project.id=%i, snapshot.id=%i)", project.id, snapshot.id
+    )
+    flash("New version uploaded: choose how to scan it.", "success")
+    return redirect(url_for("analysis_blueprint.scans_new", project_id=project.id))
+
+
+@blueprint.route("/projects/snapshots/<snapshot_id>/remove", methods=["POST"])
+@login_required
+def snapshots_remove(snapshot_id):
+    snapshot = Snapshot.query.filter_by(id=snapshot_id).first_or_404()
+    project = snapshot.project
+    if not has_access(current_user, project):
+        return render_template("403.html"), 403
+    if ConfirmForm().validate_on_submit():
+        snapshot_id = snapshot.id
+        msg = remove_snapshot(snapshot)
+        if msg:
+            flash(msg, "error")
+        else:
+            current_app.logger.info(
+                "Snapshot deleted (project.id=%i, snapshot.id=%i)", project.id, snapshot_id
+            )
+            flash("Version successfully deleted", "success")
+    else:
+        flash("Invalid request, reload the page and try again.", "error")
+    return redirect(url_for("projects_blueprint.projects_dashboard", project_id=project.id))
 
 
 @blueprint.route("/projects/<project_id>/status")
@@ -209,12 +266,26 @@ def xls_export(project_id):
 @blueprint.route("/projects/<project_id>/download_sources")
 @login_required
 def download_sources(project_id):
+    """Source archive of the project's latest snapshot."""
     project = Project.query.filter_by(id=project_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, project):
         return render_template("403.html"), 403
-    # Path to the source archive file of the latest snapshot
-    snapshot = project.latest_snapshot
+    return send_snapshot_archive(project.latest_snapshot)
+
+
+@blueprint.route("/projects/snapshots/<snapshot_id>/download_sources")
+@login_required
+def download_snapshot_sources(snapshot_id):
+    """Source archive of one snapshot."""
+    snapshot = Snapshot.query.filter_by(id=snapshot_id).first_or_404()
+    if not has_access(current_user, snapshot.project):
+        return render_template("403.html"), 403
+    return send_snapshot_archive(snapshot)
+
+
+def send_snapshot_archive(snapshot: Snapshot | None):
+    """Send the snapshot's uploaded archive, or go back to the projects list with an error."""
     source_archive = os.path.abspath(snapshot.archive_path) if snapshot else ""
     if not os.path.isfile(source_archive):
         flash("Source code archive not found for this project.", "error")
@@ -225,12 +296,26 @@ def download_sources(project_id):
 @blueprint.route("/projects/<project_id>/download_analysis_logs")
 @login_required
 def download_analysis_logs(project_id):
+    """Scan log of the project's latest analysis."""
     project = Project.query.filter_by(id=project_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, project):
         return render_template("403.html"), 403
-    # Path to the log file of the latest analysis
-    analysis = project.latest_analysis
+    return send_analysis_log(project.latest_analysis)
+
+
+@blueprint.route("/projects/analyses/<analysis_id>/download_logs")
+@login_required
+def download_one_analysis_logs(analysis_id):
+    """Scan log of one analysis."""
+    analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
+    if not has_access(current_user, analysis.project):
+        return render_template("403.html"), 403
+    return send_analysis_log(analysis)
+
+
+def send_analysis_log(analysis: Analysis | None):
+    """Send the analysis' scan log, or go back to the projects list with an error."""
     log_file = os.path.abspath(analysis.log_path) if analysis else ""
     if not os.path.isfile(log_file):
         flash("No log file found for this project.", "error")
@@ -238,19 +323,34 @@ def download_analysis_logs(project_id):
     # Return generated file to the browser
     return send_file(log_file, as_attachment=True)
 
+
 @blueprint.route("/projects/<project_id>/download_sarif_export")
 @login_required
 def download_analysis_sarif_export(project_id):
+    """SARIF reports of the project's latest analysis, merged in one file."""
     project = Project.query.filter_by(id=project_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, project):
         return render_template("403.html"), 403
-    # Path to the exort files
+    return send_merged_sarif(project.latest_analysis)
+
+
+@blueprint.route("/projects/analyses/<analysis_id>/download_sarif_export")
+@login_required
+def download_one_analysis_sarif_export(analysis_id):
+    """SARIF reports of one analysis, merged in one file."""
+    analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
+    if not has_access(current_user, analysis.project):
+        return render_template("403.html"), 403
+    return send_merged_sarif(analysis)
+
+
+def send_merged_sarif(analysis: Analysis | None):
+    """Merge the analysis' SARIF reports (one per opengrep chunk) into one file and send it,
+    or go back to the projects list with an error when there is no analysis."""
     merged_files = []
     version = None
     schema = None
-    # SARIF reports of the latest analysis
-    analysis = project.latest_analysis
     export_file_path = os.path.abspath(analysis.reports_path) if analysis else ""
     file_paths = glob.glob(export_file_path + "/sast_report_*.sarif") if analysis else None
 

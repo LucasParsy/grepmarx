@@ -45,6 +45,7 @@ from app.analysis.util import (
     import_rules,
     md2html,
     progress,
+    remove_analysis,
     stop_analysis,
     vulnerabilities_sorted_by_severity,
     get_all_dep_keys,
@@ -60,6 +61,7 @@ from app.constants import (
     STATUS_ANALYZING,
     STATUS,
 )
+from app.projects.forms import ConfirmForm
 from app.projects.models import Project
 from app.projects.util import has_access, top_language_lines_counts
 from app.rules.models import RulePack
@@ -177,6 +179,28 @@ def scans_stop(analysis_id):
     stop_analysis(analysis)
     flash("Analysis has successfully been stopped.", "success")
     return redirect(url_for("projects_blueprint.projects_list"))
+
+
+@blueprint.route("/analysis/<analysis_id>/remove", methods=["POST"])
+@login_required
+def analysis_remove(analysis_id):
+    analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
+    project = analysis.project
+    if not has_access(current_user, project):
+        return render_template("403.html"), 403
+    if ConfirmForm().validate_on_submit():
+        analysis_id = analysis.id
+        msg = remove_analysis(analysis)
+        if msg:
+            flash(msg, "error")
+        else:
+            current_app.logger.info(
+                "Analysis deleted (project.id=%i, analysis.id=%i)", project.id, analysis_id
+            )
+            flash("Analysis successfully deleted", "success")
+    else:
+        flash("Invalid request, reload the page and try again.", "error")
+    return redirect(url_for("projects_blueprint.projects_dashboard", project_id=project.id))
 
 
 #
