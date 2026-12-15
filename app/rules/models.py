@@ -1,12 +1,11 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
-from app import db
 from sqlalchemy import Column, ForeignKey, Integer, String, Table
 from sqlalchemy.sql.sqltypes import DateTime
 
+from app import db
 
 rule_to_supported_language_association_table = Table(
     "RuleToSupportedLanguageAssociation",
@@ -38,7 +37,6 @@ rule_pack_to_supported_language_association_table = Table(
 
 
 class Rule(db.Model):
-
     __tablename__ = "Rule"
 
     id = Column("id", Integer, primary_key=True)
@@ -51,9 +49,7 @@ class Rule(db.Model):
     file_path = Column(String)
     cwe = Column(String)
     owasp = Column(String)
-    repository_id = db.Column(
-        db.Integer, db.ForeignKey("RuleRepository.id"), nullable=True
-    )
+    repository_id = db.Column(db.Integer, db.ForeignKey("RuleRepository.id"), nullable=True)
     repository = db.relationship(
         "RuleRepository",
         backref=db.backref("rules", lazy=True, cascade="all, delete-orphan"),
@@ -71,7 +67,6 @@ class Rule(db.Model):
 
 
 class RulePack(db.Model):
-
     __tablename__ = "RulePack"
 
     id = Column("id", Integer, primary_key=True)
@@ -95,7 +90,6 @@ class RulePack(db.Model):
 
 
 class RuleRepository(db.Model):
-
     __tablename__ = "RuleRepository"
 
     id = Column("id", Integer, primary_key=True)
@@ -108,7 +102,6 @@ class RuleRepository(db.Model):
 
 
 class SupportedLanguage(db.Model):
-
     __tablename__ = "SupportedLanguage"
 
     id = Column("id", Integer, primary_key=True)

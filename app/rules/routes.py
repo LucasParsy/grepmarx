@@ -1,13 +1,14 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
+
 import json
 import os
 
 from flask import current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from wtforms import SelectChoice
+
 from app import db
 from app.base import util
 from app.constants import LANGUAGES_DEVICONS, OWASP_TOP10_LINKS, RULES_PATH
@@ -15,14 +16,14 @@ from app.rules import blueprint
 from app.rules.forms import RulePackForm, RulesAddForm
 from app.rules.models import Rule, RulePack, SupportedLanguage
 from app.rules.util import (
-    comma_separated_to_list,
-    save_rule_in_db,
-    validate_rules,
-    validate_languages_rules,
-    sync_db,
     add_new_rule,
-    local_rule_conflicts,
+    comma_separated_to_list,
     get_languages_names,
+    local_rule_conflicts,
+    save_rule_in_db,
+    sync_db,
+    validate_languages_rules,
+    validate_rules,
 )
 
 
@@ -49,7 +50,9 @@ def rules_sync():
     if problems:
         for problem in problems:
             current_app.logger.warning("Rules sync: %s", problem)
-        util.flash_lines(f"Rules sync: {len(problems)} problem(s), affected rules were skipped", problems)
+        util.flash_lines(
+            f"Rules sync: {len(problems)} problem(s), affected rules were skipped", problems
+        )
     return "done", 200
 
 
@@ -137,9 +140,7 @@ def rules_packs_create():
             )
             db.session.add(rule_pack)
             db.session.commit()
-            current_app.logger.info(
-                "New rule pack added (rule_pack.id=%i)", rule_pack.id
-            )
+            current_app.logger.info("New rule pack added (rule_pack.id=%i)", rule_pack.id)
             flash("Rule pack has been successfully created", "success")
             return redirect(url_for("rules_blueprint.rule_packs_list"))
         # Form is invalid, form.error is populated
@@ -187,9 +188,7 @@ def rules_packs_edit(rule_pack_id):
             edit_rule_pack.languages = rp_languages
             edit_rule_pack.rules = rp_rules
             db.session.commit()
-            current_app.logger.info(
-                "Rule pack updated (rule_pack.id=%i)", edit_rule_pack.id
-            )
+            current_app.logger.info("Rule pack updated (rule_pack.id=%i)", edit_rule_pack.id)
             flash("Rule pack has been successfully saved", "success")
             return rule_packs_form_page(edit=True, rule_pack_form=rule_pack_form)
         # Form is invalid, form.error is populated
@@ -209,7 +208,7 @@ def rules_packs_edit(rule_pack_id):
             SelectChoice(l.id, l.name) for l in SupportedLanguage.query.all()
         ]
         # Manually handle languages and rules fields
-        rule_pack_form.languages.data = list()
+        rule_pack_form.languages.data = []
         for c_lang in edit_rule_pack.languages:
             rule_pack_form.languages.data.append(c_lang.id)
         rule_pack_form.rules.data = ""
@@ -267,4 +266,8 @@ def rules_add():
                 util.flash_lines(
                     "Invalid rule", problems or ["no 'rules:' list with at least one rule found"]
                 )
-    return render_template("add_rules.html", form=rule_form, user=current_user,)
+    return render_template(
+        "add_rules.html",
+        form=rule_form,
+        user=current_user,
+    )

@@ -1,35 +1,31 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+import csv
+import io
 import json
 import os
-import time
-import csv
 
 import chardet
 from flask import (
     current_app,
     flash,
+    jsonify,
+    make_response,
     redirect,
     render_template,
-    url_for,
     request,
-    jsonify,
+    url_for,
 )
 from flask_login import current_user, login_required
 from pygments.lexers import guess_lexer_for_filename
 from pygments.util import ClassNotFound
 from wtforms import SelectChoice
 
-import io
-import csv
-from flask import make_response
-
 from app import db
 from app.analysis import blueprint
-from app.analysis.forms import (ScanForm, MarkdownDependenciesForm)
+from app.analysis.forms import MarkdownDependenciesForm, ScanForm
 from app.analysis.models import (
     Analysis,
     AppInspector,
@@ -41,14 +37,14 @@ from app.analysis.models import (
 )
 from app.analysis.util import (
     async_scan,
+    create_different_dep_dict,
+    get_all_dep_keys,
     md2html,
     progress,
     remove_analysis,
+    sort_md_options,
     stop_analysis,
     vulnerabilities_sorted_by_severity,
-    get_all_dep_keys,
-    create_different_dep_dict,
-    sort_md_options,
 )
 from app.base import util
 from app.constants import (
@@ -56,15 +52,15 @@ from app.constants import (
     INSIGHTS_ICONS,
     INSIGHTS_MAPPING,
     OWASP_TOP10_LINKS,
-    STATUS_ANALYZING,
     STATUS,
+    STATUS_ANALYZING,
 )
 from app.projects.forms import ConfirmForm
 from app.projects.models import Project
 from app.projects.util import has_access, top_language_lines_counts
 from app.rules.models import RulePack
 
- 
+
 @blueprint.route("/analysis/scans/new/<project_id>")
 @login_required
 def scans_new(project_id, scan_form=None):
@@ -86,13 +82,10 @@ def scans_new(project_id, scan_form=None):
         llc.language for llc in project.latest_snapshot.lines_count.language_lines_counts
     ]
     all_rules_packs = RulePack.query.all()
-    selected_rule_packs = list()
+    selected_rule_packs = []
     for rule_pack in all_rules_packs:
         for supported_language in rule_pack.languages:
-            if any(
-                s.casefold() == supported_language.name.casefold()
-                for s in project_languages
-            ):
+            if any(s.casefold() == supported_language.name.casefold() for s in project_languages):
                 selected_rule_packs.append(rule_pack.id)
     return render_template(
         "analysis_scans_new.html",
@@ -146,9 +139,11 @@ def scans_launch():
         os.makedirs(analysis.reports_path, exist_ok=True)
         # Start celery asynchronous scan (the worker copies the rules: seconds for large packs)
         analysis.status = STATUS_ANALYZING
-        progress(analysis, -1) # -1 is pending state
+        progress(analysis, -1)  # -1 is pending state
         current_app.logger.info("New analysis queued (project.id=%i)", project.id)
-        async_scan.delay(analysis_id=analysis.id, scans=scan_form.scans.data, exports=scan_form.exports.data)
+        async_scan.delay(
+            analysis_id=analysis.id, scans=scan_form.scans.data, exports=scan_form.exports.data
+        )
         flash("Analysis successfully launched", "success")
         return redirect(url_for("projects_blueprint.projects_list"))
     # Form is not valid, form.error is populated
@@ -207,13 +202,9 @@ def analysis_workbench(analysis_id):
     if not has_access(current_user, analysis.project):
         return render_template("403.html"), 403
     if len(analysis.vulnerabilities) <= 0:
-        flash(
-            "No findings were found for this project during the last analysis", "error"
-        )
+        flash("No findings were found for this project during the last analysis", "error")
         return redirect(
-            url_for(
-                "projects_blueprint.projects_dashboard", project_id=analysis.project.id
-            )
+            url_for("projects_blueprint.projects_dashboard", project_id=analysis.project.id)
         )
     vulnerabilities = vulnerabilities_sorted_by_severity(analysis)
     return render_template(
@@ -252,7 +243,7 @@ def analysis_codeview(occurence_id):
     # Try to guess file language for syntax highlighting
     try:
         language = guess_lexer_for_filename(file, code).name
-    except ClassNotFound as e:
+    except ClassNotFound:
         language = "generic"
     # Define lines to be highlighted
     hl_lines = (
@@ -286,9 +277,7 @@ def analysis_occurence_details(occurence_id):
     )
 
 
-@blueprint.route(
-    "/analysis/occurences_table/<occurence_id>/save_status", methods=["GET"]
-)
+@blueprint.route("/analysis/occurences_table/<occurence_id>/save_status", methods=["GET"])
 @login_required
 def save_status(occurence_id):
     vulnerability_id = request.args.get("vulnerabilityId")
@@ -301,15 +290,9 @@ def save_status(occurence_id):
             occurence.status = request.args.get("status")
             try:
                 db.session.commit()
-                flash(
-                    f"Occurence {occurence_id} status updated successfully.", "success"
-                )
+                flash(f"Occurence {occurence_id} status updated successfully.", "success")
                 return (
-                    jsonify(
-                        {
-                            "message": f"Occurence {occurence_id} status updated successfully."
-                        }
-                    ),
+                    jsonify({"message": f"Occurence {occurence_id} status updated successfully."}),
                     200,
                 )
             except Exception as e:
@@ -320,9 +303,7 @@ def save_status(occurence_id):
     return "Error", 404
 
 
-@blueprint.route(
-    "/analysis/occurences_table/<vulnerability_id>", methods=["POST", "GET"]
-)
+@blueprint.route("/analysis/occurences_table/<vulnerability_id>", methods=["POST", "GET"])
 @login_required
 def analysis_occurences_table(vulnerability_id):
     vulnerability = Vulnerability.query.filter_by(id=vulnerability_id).first_or_404()
@@ -339,7 +320,7 @@ def analysis_occurences_table(vulnerability_id):
 #
 
 
-@blueprint.route("/analysis/dependencies/<analysis_id>", methods=['GET', 'POST'])
+@blueprint.route("/analysis/dependencies/<analysis_id>", methods=["GET", "POST"])
 @login_required
 def analysis_dependencies(analysis_id):
     analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
@@ -348,10 +329,10 @@ def analysis_dependencies(analysis_id):
         return render_template("403.html"), 403
     types = list({vuln.pkg_type for vuln in analysis.vulnerable_dependencies})
 
-    if not getattr(analysis, "vulnerable_dependencies", None) :
+    if not getattr(analysis, "vulnerable_dependencies", None):
         keys = []
         flash("No dependencies data were found for this project during the last analysis", "error")
-    else :
+    else:
         ## get keys
         keys = get_all_dep_keys(analysis)
 
@@ -361,7 +342,15 @@ def analysis_dependencies(analysis_id):
 
     form = MarkdownDependenciesForm(request.form, analysis_id=analysis_id)
     form.dependency_column.choices = choices
-    form.dependency_column.data = ["common_id","pkg_ref","version","fix_version","severity","cvss_score","source_files"]
+    form.dependency_column.data = [
+        "common_id",
+        "pkg_ref",
+        "version",
+        "fix_version",
+        "severity",
+        "cvss_score",
+        "source_files",
+    ]
     return render_template(
         "dependencies.html",
         form=form,
@@ -377,9 +366,7 @@ def analysis_dependencies(analysis_id):
 @blueprint.route("/analysis/dependencies/details/<vuln_dep_id>")
 @login_required
 def analysis_dependencies_details(vuln_dep_id):
-    vulnerableDependency = VulnerableDependency.query.filter_by(
-        id=vuln_dep_id
-    ).first_or_404()
+    vulnerableDependency = VulnerableDependency.query.filter_by(id=vuln_dep_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, vulnerableDependency.analysis.project):
         return render_template("403.html"), 403
@@ -428,7 +415,7 @@ def analysis_dependencies_export_csv(analysis_id):
             "Flagged weakness",
             "Suppress for containers",
             "Uninstall candidate",
-            "Local install," "Reference",
+            "Local install,Reference",
         ]
     ]
     for vuln_dep in analysis.vulnerable_dependencies:
@@ -467,17 +454,16 @@ def analysis_dependencies_export_csv(analysis_id):
     cw = csv.writer(si)
     cw.writerows(data)
     output = make_response(si.getvalue())
-    filename = "%i-Vulnerable Dependencies-%s.csv" % (
-        analysis.id,
-        analysis.project.name,
-    )
+    filename = f"{analysis.id}-Vulnerable Dependencies-{analysis.project.name}.csv"
     output.headers["Content-Disposition"] = "attachment; filename=" + filename
     output.headers["Content-type"] = "text/csv"
     return output
 
-## MD dl function 
 
-@blueprint.route("/analysis/<analysis_id>/dependencies/export/md", methods=['GET', 'POST'])
+## MD dl function
+
+
+@blueprint.route("/analysis/<analysis_id>/dependencies/export/md", methods=["GET", "POST"])
 @login_required
 def analysis_dependencies_export_md(analysis_id):
     analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
@@ -486,10 +472,10 @@ def analysis_dependencies_export_md(analysis_id):
         return render_template("403.html"), 403
     types = list({vuln.pkg_type for vuln in analysis.vulnerable_dependencies})
     markdown_content = ""
-    if not getattr(analysis, "vulnerable_dependencies", None) :
+    if not getattr(analysis, "vulnerable_dependencies", None):
         keys = []
         flash("No dependencies data were found for this project during the last analysis", "error")
-    else :
+    else:
         ## get keys
         keys = get_all_dep_keys(analysis)
 
@@ -510,22 +496,23 @@ def analysis_dependencies_export_md(analysis_id):
             markdown_array = ""
             line = ""
             markdown_content += "\n## " + str(pkg_type) + "\n"
-            for  option in selected_options :
+            for option in selected_options:
                 # remove "_" from column
                 colunm = option.replace("_", " ")
                 array_first_line += f"{colunm} | "
                 array_second_line += "|----"
-            else :
-                array_first_line += "\n"
-                array_second_line += "|\n"
-            markdown_array = (str(array_first_line) + str(array_second_line))
-            sorted_vulnerable_dependencies = sorted(dep_array, key=lambda x: float(x.cvss_score), reverse=True)
+            array_first_line += "\n"
+            array_second_line += "|\n"
+            markdown_array = str(array_first_line) + str(array_second_line)
+            sorted_vulnerable_dependencies = sorted(
+                dep_array, key=lambda x: float(x.cvss_score), reverse=True
+            )
             for vuln_dep in sorted_vulnerable_dependencies:
                 # remplace comma
-                if getattr(vuln_dep, "pkg_type", None) == pkg_type :
+                if getattr(vuln_dep, "pkg_type", None) == pkg_type:
                     # Construct Md table line
                     line = ""
-                    for colunm in selected_options :
+                    for colunm in selected_options:
                         # if Security Reporter select
                         if export_mode == "MDSR" and colunm == "severity":
                             match str(getattr(vuln_dep, colunm, "")):
@@ -537,14 +524,13 @@ def analysis_dependencies_export_md(analysis_id):
                                     line += "| " + '[component="badge" type="severity-10"]' + " "
                                 case "critical":
                                     line += "| " + '[component="badge" type="severity-11"]' + " "
-                        else :
+                        else:
                             line += "| " + str(getattr(vuln_dep, colunm, "")) + " "
-                    else : 
-                        line += "|\n"
+                    line += "|\n"
                     markdown_array += line
             markdown_content += markdown_array + "\n\n"
 
-        markdown_content += (f":Dépendances vulnérables")
+        markdown_content += ":Dépendances vulnérables"
 
         output = make_response(markdown_content)
         filename = f"{analysis.id}-Vulnerable-Dependencies-{analysis.project.name}.md"
@@ -576,9 +562,7 @@ def analysis_inspector(inspector_id):
     # Check if the user has access to the project
     if not has_access(current_user, appinspector.analysis.project):
         return render_template("403.html"), 403
-    return render_template(
-        "app_inspector.html", user=current_user, appinspector=appinspector
-    )
+    return render_template("app_inspector.html", user=current_user, appinspector=appinspector)
 
 
 @blueprint.route("/analysis/inspector/excerpt/<tag_id>")

@@ -24,6 +24,10 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
 
 - Commit directly on `main`, only when asked; never push unless asked.
 - Write detailed commit messages and docstrings; the maintainer trims them by hand.
+- Before each commit, run ruff (config in `ruff.toml`) on the Python files of the commit:
+  `ruff check --fix <files>` then `ruff format <files>`; the repository is clean, so it
+  stays clean. Binary: the one bundled with the VS Code extension,
+  `~/.vscode-server/extensions/charliermarsh.ruff-*/bundled/libs/bin/ruff`.
 - Type-annotate new or rewritten functions (at least signatures). Code must run on
   Python 3.15 (devcontainer, Alpine image and main Dockerfile).
 - Every change is verified with the test suite; tests are adapted with each feature

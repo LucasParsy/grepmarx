@@ -6,6 +6,7 @@ database (about 4.6 GB): it uses VDB_HOME, else /var/lib/grepmarx/vdb (devcontai
 and is skipped when none is found (download one with
 ``depscan-vdb download --scope app``, VDB_HOME pointing to the target folder).
 """
+
 from __future__ import annotations
 
 import copy
@@ -29,7 +30,13 @@ SAMPLE_VDR: dict = {
     "specVersion": "1.6",
     "components": [
         {"name": "lodash", "version": "4.17.4", "purl": LODASH, "bom-ref": LODASH},
-        {"group": "@babel", "name": "traverse", "version": "7.22.0", "purl": BABEL, "bom-ref": BABEL},
+        {
+            "group": "@babel",
+            "name": "traverse",
+            "version": "7.22.0",
+            "purl": BABEL,
+            "bom-ref": BABEL,
+        },
     ],
     "vulnerabilities": [
         {
@@ -47,28 +54,45 @@ SAMPLE_VDR: dict = {
             "recommendation": "Update to version 4.17.21.",
             "source": {"url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337", "name": "NVD"},
             "advisories": [
-                {"title": "GitHub Advisory GHSA-35jh-r3h4-6jhm",
-                 "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm"},
-                {"title": "CVE-2021-23337", "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337"},
+                {
+                    "title": "GitHub Advisory GHSA-35jh-r3h4-6jhm",
+                    "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+                },
+                {
+                    "title": "CVE-2021-23337",
+                    "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+                },
             ],
             "cwes": [77, 94],
             "description": "Command Injection in lodash",
             "detail": "# Command Injection in lodash\n`lodash` versions prior to 4.17.21 are vulnerable.",
-            "ratings": [{"method": "CVSSv31", "severity": "high", "score": 7.2,
-                         "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"}],
-            "analysis": {"state": "in_triage",
-                         "detail": 'Dependency Tree: ["pkg:npm/demo@1.0.0", "pkg:npm/lodash@4.17.4"]'},
+            "ratings": [
+                {
+                    "method": "CVSSv31",
+                    "severity": "high",
+                    "score": 7.2,
+                    "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+                }
+            ],
+            "analysis": {
+                "state": "in_triage",
+                "detail": 'Dependency Tree: ["pkg:npm/demo@1.0.0", "pkg:npm/lodash@4.17.4"]',
+            },
             "properties": [
                 {"name": "depscan:prioritized", "value": "true"},
-                {"name": "depscan:insights",
-                 "value": "Endpoint-Reachable and Exploitable\\nHas PoC\\nUsed in 2 locations"},
+                {
+                    "name": "depscan:insights",
+                    "value": "Endpoint-Reachable and Exploitable\\nHas PoC\\nUsed in 2 locations",
+                },
             ],
         },
         {
             # Minimal entry: no ratings, analysis, advisories, CWEs or insights
             "id": "GHSA-67hx-6x53-jw92",
             "bom-ref": f"GHSA-67hx-6x53-jw92/{BABEL}",
-            "affects": [{"ref": BABEL, "versions": [{"range": "vers:npm/<7.23.2", "status": "affected"}]}],
+            "affects": [
+                {"ref": BABEL, "versions": [{"range": "vers:npm/<7.23.2", "status": "affected"}]}
+            ],
             "description": "Babel vulnerable to arbitrary code execution",
             "properties": [{"name": "depscan:prioritized", "value": "false"}],
         },
@@ -77,10 +101,19 @@ SAMPLE_VDR: dict = {
 
 SAMPLE_SBOM: dict = {
     "components": [
-        {"bom-ref": LODASH, "properties": [
-            {"name": "SrcFile", "value": "/srv/data/projects/7/snapshots/3/extract/web/package-lock.json"},
-            {"name": "ResolvedUrl", "value": "https://registry.npmjs.org/lodash/-/lodash-4.17.4.tgz"},
-        ]},
+        {
+            "bom-ref": LODASH,
+            "properties": [
+                {
+                    "name": "SrcFile",
+                    "value": "/srv/data/projects/7/snapshots/3/extract/web/package-lock.json",
+                },
+                {
+                    "name": "ResolvedUrl",
+                    "value": "https://registry.npmjs.org/lodash/-/lodash-4.17.4.tgz",
+                },
+            ],
+        },
         {"bom-ref": BABEL, "properties": [{"name": "SrcFile", "value": "package-lock.json"}]},
     ]
 }
@@ -113,7 +146,10 @@ def test_vdr_dependency_fields(loaded) -> None:
     assert dep.dependency_tree == "demo@1.0.0,lodash@4.17.4"
     assert dep.source_files == "web/package-lock.json,"  # extract path stripped
     assert dep.prioritized is True
-    assert [a.title for a in dep.advisories] == ["GitHub Advisory GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"]
+    assert [a.title for a in dep.advisories] == [
+        "GitHub Advisory GHSA-35jh-r3h4-6jhm",
+        "CVE-2021-23337",
+    ]
 
 
 def test_vdr_scoped_package_and_missing_fields(loaded) -> None:
@@ -130,8 +166,18 @@ def test_vdr_scoped_package_and_missing_fields(loaded) -> None:
 
 def test_vdr_insights(loaded) -> None:
     dep = loaded["CVE-2021-23337"]
-    set_insights = {key for key in ("reachable_and_Exploitable", "has_PoC", "direct_usage",
-                                    "reachable", "exploitable", "direct_dep") if getattr(dep, key)}
+    set_insights = {
+        key
+        for key in (
+            "reachable_and_Exploitable",
+            "has_PoC",
+            "direct_usage",
+            "reachable",
+            "exploitable",
+            "direct_dep",
+        )
+        if getattr(dep, key)
+    }
     # Exact matching: "Reachable and Exploitable" sets neither "Reachable" nor "Exploitable"
     assert set_insights == {"reachable_and_Exploitable", "has_PoC", "direct_usage"}
 
@@ -140,7 +186,10 @@ def test_vdr_insights(loaded) -> None:
     "value, expected",
     [
         ("Indirect dependency", {"indirect_dependency"}),
-        ("Direct dependency\\nKnown Exploits\\nVendor Confirmed", {"direct_dep", "known_exploit", "vendor_confirmed"}),
+        (
+            "Direct dependency\\nKnown Exploits\\nVendor Confirmed",
+            {"direct_dep", "known_exploit", "vendor_confirmed"},
+        ),
         ("Used in 1 location\nEndpoint-Reachable", {"direct_usage", "reachable"}),
         ("Endpoint-Reachable Bounty target\\nMalicious", {"reachable_Bounty_target", "malicious"}),
         ("Not maintained\\nVendor alpine\\nDeployed dependency", set()),
@@ -204,7 +253,11 @@ def sca_project(app, client, rule_pack_id, create_project, db_context) -> dict[s
         project_id = create_project("sca")
         response = client.post(
             "/analysis/scans/launch",
-            data={"project_id": str(project_id), "rule_packs": [str(rule_pack_id)], "scans": ["SCA"]},
+            data={
+                "project_id": str(project_id),
+                "rule_packs": [str(rule_pack_id)],
+                "scans": ["SCA"],
+            },
         )
     finally:
         for key, value in saved.items():
@@ -252,8 +305,13 @@ def test_sca_dependencies_pages(client, sca_project, db_context) -> None:
     page = client.get(f"/analysis/dependencies/{analysis_id}").get_data(as_text=True)
     assert "CVE-2023-30861" in page
     with db_context():
-        dep_id = VulnerableDependency.query.filter_by(
-            analysis_id=analysis_id, common_id="CVE-2023-30861").one().id
+        dep_id = (
+            VulnerableDependency.query.filter_by(
+                analysis_id=analysis_id, common_id="CVE-2023-30861"
+            )
+            .one()
+            .id
+        )
     details = client.get(f"/analysis/dependencies/details/{dep_id}")
     assert details.status_code == 200
     assert "flask" in details.get_data(as_text=True).lower()

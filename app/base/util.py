@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
@@ -6,15 +5,14 @@ Copyright (c) 2021 - present Orange Cyberdefense
 
 import binascii
 import hashlib
-import json
 import os
 import shutil
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
 from flask import Flask, flash
-from markupsafe import Markup
 from ldap3 import FIRST, ServerPool, Tls
+from markupsafe import Markup
 from sqlalchemy import and_, func
 
 from app import db, ldap_manager
@@ -63,11 +61,11 @@ def month_analysis_count(date_in_month):
 
 def last_12_months_analysis_count():
     """Get analysis count for the last 12 months."""
-    ret = dict()
+    ret = {}
     now = datetime.now()
     month, count = month_analysis_count(now)
     ret[month] = count
-    for _ in range(0, 11):
+    for _ in range(11):
         now = now.replace(day=1) - timedelta(days=1)
         month, count = month_analysis_count(now)
         ret[month] = count
@@ -78,11 +76,11 @@ def init_db():
     """setup supported languages"""
     db.session.add(SupportedLanguage(name="Python", extensions=".py"))
     db.session.add(
-        SupportedLanguage(
-            name="C", extensions=".cpp,.c++,.cxx,.hpp,.hh,.h++,.hxx,.c,.cc,.h"
-        )
+        SupportedLanguage(name="C", extensions=".cpp,.c++,.cxx,.hpp,.hh,.h++,.hxx,.c,.cc,.h")
     )
-    db.session.add(SupportedLanguage(name="JavaScript", shortname="js", extensions=".js,.htm,.html"))
+    db.session.add(
+        SupportedLanguage(name="JavaScript", shortname="js", extensions=".js,.htm,.html")
+    )
     db.session.add(SupportedLanguage(name="TypeScript", shortname="ts", extensions=".ts,.html"))
     db.session.add(SupportedLanguage(name="JSON", extensions=".json"))
     db.session.add(
@@ -99,9 +97,7 @@ def init_db():
     )
     db.session.add(SupportedLanguage(name="Go", extensions=".go"))
     db.session.add(SupportedLanguage(name="OCaml", extensions=".ml,.mli"))
-    db.session.add(
-        SupportedLanguage(name="Ruby", extensions=".rb,.rhtml,.rxml,.rjs,.erb")
-    )
+    db.session.add(SupportedLanguage(name="Ruby", extensions=".rb,.rhtml,.rxml,.rjs,.erb"))
     db.session.add(SupportedLanguage(name="Kotlin", shortname="kt", extensions=".kt,.kts"))
     db.session.add(SupportedLanguage(name="Bash", extensions=".sh,.bash"))
     db.session.add(SupportedLanguage(name="Rust", extensions=".rs,.rlib"))
@@ -112,7 +108,8 @@ def init_db():
     db.session.add(SupportedLanguage(name="Swift", extensions=".swift,.SWIFT"))
     db.session.add(
         SupportedLanguage(
-            name="C#", shortname="csharp",
+            name="C#",
+            shortname="csharp",
             extensions=".cs,.cshtml,.xaml,.vb,.config,.aspx,.ascx,.asax,.tag,.master,.xml",
         )
     )
@@ -129,10 +126,7 @@ def init_db():
 
 
 def is_admin(role):
-    if str(role) == "1":
-        return True
-    else:
-        return False
+    return str(role) == "1"
 
 
 def remove_dir_content(directory):
@@ -145,7 +139,7 @@ def remove_dir_content(directory):
             elif os.path.isdir(file_path):
                 shutil.rmtree(file_path)
         except Exception as e:
-            print("Failed to delete %s. Reason: %s" % (file_path, e))
+            print(f"Failed to delete {file_path}. Reason: {e}")
 
 
 def configure_ldap(app: Flask, ldap_config: LdapConfiguration, tls: Tls | None = None) -> None:
@@ -163,7 +157,10 @@ def configure_ldap(app: Flask, ldap_config: LdapConfiguration, tls: Tls | None =
     """
     app.config.update(ldap_config_dict())
     app.ldap3_login_manager_server_pool = ServerPool(
-        [], FIRST, active=1, exhaust=10  # same pool settings as LDAP3LoginManager.init_app
+        [],
+        FIRST,
+        active=1,
+        exhaust=10,  # same pool settings as LDAP3LoginManager.init_app
     )
     ldap_manager.add_server(
         ldap_config.server_host,
@@ -176,7 +173,7 @@ def configure_ldap(app: Flask, ldap_config: LdapConfiguration, tls: Tls | None =
 
 def ldap_config_dict():
     ldap_config = LdapConfiguration.query.first()
-    config = dict()
+    config = {}
     config["LDAP_HOST"] = ldap_config.server_host
     config["LDAP_PORT"] = ldap_config.server_port
     config["LDAP_BASE_DN"] = ldap_config.base_dn
@@ -190,6 +187,7 @@ def ldap_config_dict():
     config["LDAP_GROUP_OBJECT_FILTER"] = ldap_config.group_object_filter
     config["LDAP_ADD_SERVER"] = False
     return config
+
 
 def flash_lines(title: str, lines: list[str], category: str = "warning", limit: int = 10) -> None:
     """Flash a multi-line message"""

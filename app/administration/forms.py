@@ -1,14 +1,19 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
 from flask_wtf import FlaskForm
-from wtforms import (BooleanField, HiddenField, IntegerField, PasswordField,
-                     SelectField, StringField)
+from wtforms import (
+    BooleanField,
+    HiddenField,
+    IntegerField,
+    PasswordField,
+    SelectChoice,
+    SelectField,
+    StringField,
+)
 from wtforms.fields.simple import TextAreaField
-from wtforms import SelectChoice
-from wtforms.validators import DataRequired, Optional, Email, Regexp
+from wtforms.validators import DataRequired, Email, Optional, Regexp
 
 
 class UserForm(FlaskForm):
@@ -53,9 +58,7 @@ class RepositoryForm(FlaskForm):
 
 
 class LdapForm(FlaskForm):
-    ldap_activated = BooleanField(
-        "Activate LDAP authentication", id="ldap-activated"
-    )
+    ldap_activated = BooleanField("Activate LDAP authentication", id="ldap-activated")
     users_approval = BooleanField("LDAP users approval", id="ldap-users-approval")
     server_host = StringField(
         "LDAP server host",
@@ -65,7 +68,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 r"^[a-zA-Z0-9-_\.]+$",
                 message="Server host must contain only letters, numbers, dash (-), dot (.), or underscore (_) characters",
-            )
+            ),
         ],
     )
     server_port = IntegerField("Port", id="ldap-server-port", validators=[Optional()])
@@ -78,7 +81,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 r"^[a-zA-Z0-9/\-_\. ]+$",
                 message=r"CA certificate path must contain only letters, numbers, dash (-), slash (/), equals (=), dot (.), slash (\/), space ( ) and comma (,) characters",
-            )
+            ),
         ],
     )
     bind_dn = StringField(
@@ -89,7 +92,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9-_,=]+$",
                 message="Bind DN must contain only letters, numbers, dash (-), underscore (_), slash (/), equals (=) and comma (,) characters",
-            )
+            ),
         ],
     )
     bind_password = PasswordField("Bind password", id="ldap-bind-password")
@@ -101,7 +104,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9-_,=]+$",
                 message="Base DN must contain only letters, numbers, dash (-), underscore (_), slash (/), equals (=) and comma (,) characters",
-            )
+            ),
         ],
     )
     users_dn = StringField(
@@ -112,7 +115,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9-_,=]+$",
                 message="Users DN must contain only letters, numbers, dash (-), underscore (_), equals (=) and comma (,) characters",
-            )
+            ),
         ],
     )
     groups_dn = StringField(
@@ -123,7 +126,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9-_,=]+$",
                 message="Groups DN must contain only letters, numbers, dash (-), underscore (_), equals (=) and comma (,) characters",
-            )
+            ),
         ],
     )
     user_rdn_attr = StringField(
@@ -134,7 +137,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9]+$",
                 message="User RDN attribute must contain only letters and numbers characters",
-            )
+            ),
         ],
     )
     user_login_attr = StringField(
@@ -145,7 +148,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 "^[a-zA-Z0-9]+$",
                 message="User login attribute must contain only letters and numbers characters",
-            )
+            ),
         ],
     )
     user_object_filter = StringField(
@@ -156,7 +159,7 @@ class LdapForm(FlaskForm):
             Regexp(
                 r"^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
                 message="User object filter must contain only letters, numbers, dash (-), underscore (_), parenthesis (), colon (:), exclamation mark (!), equal (=), space ( ), comma (,), ampersand (&), pipe (|) ans star (*) characters",
-            )
+            ),
         ],
     )
     group_object_filter = StringField(
@@ -167,6 +170,6 @@ class LdapForm(FlaskForm):
             Regexp(
                 r"^[a-zA-Z0-9-_\(\)=&|*:! ,]+$",
                 message="Group object filter must contain only letters, numbers, dash (-), underscore (_), parenthesis (), colon (:), exclamation mark (!), equal (=), space ( ), comma (,), ampersand (&), pipe (|) ans star (*) characters",
-            )
+            ),
         ],
     )

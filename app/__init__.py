@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
@@ -34,7 +33,7 @@ def register_extensions(app):
 
 def register_blueprints(app):
     for module_name in ("base", "administration", "analysis", "rules", "projects"):
-        module = import_module("app.{}.routes".format(module_name))
+        module = import_module(f"app.{module_name}.routes")
         app.register_blueprint(module.blueprint)
 
 
@@ -49,14 +48,14 @@ def configure_database(app: Flask) -> None:
     @app.teardown_request
     def shutdown_session(exception=None):
         db.session.remove()
-        
+
 
 def create_app(config):
 
     # Init app and config
     app = Flask(__name__, static_folder="base/static")
     app.config.from_object(config)
-    
+
     # Configure Celery
     celery.config_from_object(config)
     celery.conf.update(app.config)
@@ -68,4 +67,3 @@ def create_app(config):
     configure_database(app)
 
     return app
-

@@ -1,46 +1,44 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
-from datetime import datetime
+import glob
 import json
 import os
-import glob
-
+from datetime import datetime
 
 from flask import (
     current_app,
     flash,
     redirect,
     render_template,
+    request,
     send_file,
     url_for,
-    request,
 )
 from flask_login import current_user, login_required
 from wtforms import SelectChoice
 
 from app import db
-from app.constants import LANGUAGES_DEVICONS, STATUS_ANALYZING
+from app.analysis.models import Analysis
 from app.base import util
+from app.base.models import Team
+from app.constants import LANGUAGES_DEVICONS, STATUS_ANALYZING
 from app.projects import blueprint
 from app.projects.forms import ConfirmForm, ProjectForm, SnapshotForm, XLSExportForm
 from app.projects.models import Project, Snapshot
 from app.projects.util import (
     add_snapshot,
-    remove_snapshot,
-    update_project_summary,
-    generate_xls,
-    has_access,
-    remove_project,
-    top_supported_language_lines_counts,
     duration_format,
     format_metric_prefix,
+    generate_xls,
     get_user_projects_ids,
+    has_access,
+    remove_project,
+    remove_snapshot,
+    top_supported_language_lines_counts,
+    update_project_summary,
 )
-from app.base.models import Team
-from app.analysis.models import Analysis
 
 
 @blueprint.route("/projects")
@@ -50,7 +48,7 @@ def projects_list():
     admin = util.is_admin(current_user.role)
     user_projects_ids = get_user_projects_ids(current_user)
 
-    # setup list 
+    # setup list
     project_form = ProjectForm()
     teams = Team.query.all()
     team_list = []
@@ -65,7 +63,7 @@ def projects_list():
 
     project_form.team.choices = team_list
     project_form.team.data = "Global"
-    
+
     return render_template(
         "projects_list.html",
         projects=projects,
@@ -180,6 +178,7 @@ def projects_status(project_id):
         return render_template("403.html"), 403
     return str(project.status), 200
 
+
 @blueprint.route("/projects/<project_id>/progress")
 @login_required
 def projects_progress(project_id):
@@ -195,6 +194,7 @@ def projects_progress(project_id):
         if progress > 100:
             progress = 99
     return str(progress), 200
+
 
 @blueprint.route("/projects/remove/<project_id>")
 @login_required
@@ -263,6 +263,7 @@ def xls_export(project_id):
     # Return generated file to the browser
     return send_file(xls_path, as_attachment=True)
 
+
 @blueprint.route("/projects/<project_id>/download_sources")
 @login_required
 def download_sources(project_id):
@@ -292,6 +293,7 @@ def send_snapshot_archive(snapshot: Snapshot | None):
         return redirect(url_for("projects_blueprint.projects_list"))
     # Return generated file to the browser
     return send_file(source_archive, as_attachment=True)
+
 
 @blueprint.route("/projects/<project_id>/download_analysis_logs")
 @login_required
@@ -354,18 +356,20 @@ def send_merged_sarif(analysis: Analysis | None):
     export_file_path = os.path.abspath(analysis.reports_path) if analysis else ""
     file_paths = glob.glob(export_file_path + "/sast_report_*.sarif") if analysis else None
 
-    if file_paths == None :
+    if file_paths == None:
         flash("No sarif export files found for this project.", "error")
         return redirect(url_for("projects_blueprint.projects_list"))
 
-    for file_path in file_paths :
-        with open(file_path, 'r', encoding='utf-8') as f:
+    for file_path in file_paths:
+        with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
             if not version:
-                version = data.get('version', '2.1.0')
-            if not schema :
-                schema = data.get('$schema', 'https://schemastore.azurewebsites.net/schemas/json/sarif-2.1.0.json')
-        merged_files.extend(data['runs'])
+                version = data.get("version", "2.1.0")
+            if not schema:
+                schema = data.get(
+                    "$schema", "https://schemastore.azurewebsites.net/schemas/json/sarif-2.1.0.json"
+                )
+        merged_files.extend(data["runs"])
 
     merged_sarif = {
         "version": version,
@@ -373,8 +377,8 @@ def send_merged_sarif(analysis: Analysis | None):
         "runs": merged_files,
     }
     merge_path = os.path.join(export_file_path, "merged_sast_report.sarif")
-    with open(merge_path, 'w', encoding='utf-8') as f:
+    with open(merge_path, "w", encoding="utf-8") as f:
         json.dump(merged_sarif, f, indent=2)
-    
+
     flash("SARIF files found and merged.", "success")
     return send_file(merge_path, as_attachment=True)

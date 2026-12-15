@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -12,13 +11,13 @@ from shutil import rmtree
 from zipfile import BadZipFile, ZipFile, is_zipfile
 
 from flask import current_app
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, PatternFill
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, PatternFill
-
 from app import db
+from app.base.models import Team, User
 from app.constants import (
     ROLE_ADMIN,
     SCC,
@@ -30,7 +29,6 @@ from app.constants import (
 )
 from app.projects.models import LanguageLinesCount, Project, ProjectLinesCount, Snapshot
 from app.rules.models import SupportedLanguage
-from app.base.models import Team, User
 
 ##
 ## Project utils
@@ -73,14 +71,15 @@ def remove_snapshot(snapshot: Snapshot) -> str:
 
 
 def update_project_summary(project: Project) -> None:
-    """Set the project's ``occurences_count`` and ``risk_level`` from its latest analysis.
-    """
+    """Set the project's ``occurences_count`` and ``risk_level`` from its latest analysis."""
     analysis = project.latest_analysis
     project.occurences_count = count_occurences(analysis) if analysis else 0
     project.risk_level = calculate_risk_level(analysis) if analysis else 0
 
 
-def add_snapshot(project: Project, archive: FileStorage, creator: User) -> tuple[Snapshot | None, str]:
+def add_snapshot(
+    project: Project, archive: FileStorage, creator: User
+) -> tuple[Snapshot | None, str]:
     """Store an uploaded source archive as a new snapshot of the project: save it, check
     it, extract it and count its lines of code. Committed on success.
 
@@ -130,7 +129,9 @@ def count_lines(snapshot: Snapshot) -> None:
     """
     # Call to external binary: scc
     json_result = json.loads(
-        subprocess.run([SCC, snapshot.extract_path, "-f", "json"], capture_output=True).stdout
+        subprocess.run(
+            [SCC, snapshot.extract_path, "-f", "json"], capture_output=True, check=False
+        ).stdout
     )
     snapshot.lines_count = load_project_lines_count(json_result)
 
@@ -210,9 +211,9 @@ def calculate_risk_level(analysis) -> int:
             SEVERITY_MEDIUM: 40,
             SEVERITY_LOW: 20,
         }
-        for s in s2rl:
+        for s, level in s2rl.items():
             if has_vuln_with_severity(analysis, s):
-                risk_level = s2rl[s]
+                risk_level = level
                 break
         # 2. Adjust the level with SCA results' severities
         s2rl = {
@@ -281,9 +282,9 @@ def top_language_lines_counts(project_lc, top_number):
         list: LanguageLinesCount objects corresponding to the `top_number` most
         present languages
     """
-    return sorted(
-        project_lc.language_lines_counts, key=lambda x: x.code_count, reverse=True
-    )[:top_number]
+    return sorted(project_lc.language_lines_counts, key=lambda x: x.code_count, reverse=True)[
+        :top_number
+    ]
 
 
 def top_supported_language_lines_counts(project_lc):
@@ -298,10 +299,8 @@ def top_supported_language_lines_counts(project_lc):
         list: LanguageLinesCount objects corresponding to supported languages
         detected in the project source archive, sorted by their lines counts
     """
-    ret = list()
-    languages = sorted(
-        project_lc.language_lines_counts, key=lambda x: x.code_count, reverse=True
-    )
+    ret = []
+    languages = sorted(project_lc.language_lines_counts, key=lambda x: x.code_count, reverse=True)
     supported_languages = SupportedLanguage.query.all()
     for c_lang in languages:
         for c_sl in supported_languages:
@@ -329,24 +328,25 @@ def format_metric_prefix(number: int) -> str:
         '345'
     """
     if number >= 1000000:
-        return f"{number/1000000:.1f}M"  # Format in millions
+        return f"{number / 1000000:.1f}M"  # Format in millions
     elif number >= 1000:
-        return f"{number/1000:.1f}K"  # Format in thousands
+        return f"{number / 1000:.1f}K"  # Format in thousands
     else:
         return str(number)  # No formatting needed
+
 
 def duration_format(value):
     """
     Format duration string to human readable format
-    
+
     Examples:
         49:10:58.300324 => 2d 1h 10m
-        1:40:58.300324 => 1h 40m  
+        1:40:58.300324 => 1h 40m
         0:20:58.300324 => 20m 58s
         0:00:37.300324 => 37s
     """
     try:
-        hours, minutes, seconds = str(value).split(':')
+        hours, minutes, seconds = str(value).split(":")
         hours = int(hours)
         minutes = int(minutes)
         seconds = int(float(seconds))
@@ -361,8 +361,9 @@ def duration_format(value):
             return f"{minutes}m {seconds}s"
         else:
             return f"{seconds}s"
-    except:
+    except ValueError:
         return value
+
 
 def load_project_lines_count(scc_result):
     """Create a new ProjectLinesCount object and populate it with the given scc
@@ -406,9 +407,7 @@ def load_project_lines_count(scc_result):
 
 
 def get_user_projects_ids(current_user):
-    user_teams = Team.query.filter(
-        Team.members.any(username=current_user.username)
-    ).all()
+    user_teams = Team.query.filter(Team.members.any(username=current_user.username)).all()
     projects_id_list = []
 
     projects_id_list = [project.id for team in user_teams for project in team.projects]
@@ -419,14 +418,9 @@ def get_user_projects_ids(current_user):
 def has_access(current_user, project):
     if current_user.role == ROLE_ADMIN:
         return True
-    user_teams = set(
-        Team.query.filter(Team.members.any(username=current_user.username)).all()
-    )
+    user_teams = set(Team.query.filter(Team.members.any(username=current_user.username)).all())
     project_teams = set(Team.query.filter(Team.projects.any(name=project.name)).all())
-    if user_teams.isdisjoint(project_teams):
-        return False
-    else:
-        return True
+    return not user_teams.isdisjoint(project_teams)
 
 
 def generate_xls(project, selected_option):
@@ -465,9 +459,7 @@ def generate_xls(project, selected_option):
             # Center text
             cell.alignment = Alignment(horizontal="center", vertical="center")
             # Set cells background color
-            cell.fill = PatternFill(
-                start_color="DEE6BD", end_color="DEE6BD", fill_type="solid"
-            )
+            cell.fill = PatternFill(start_color="DEE6BD", end_color="DEE6BD", fill_type="solid")
     sheets["MainSheet"]["A4"] = "Title"
     sheets["MainSheet"]["D4"] = "Id"
     sheets["MainSheet"]["E4"] = "Confidence"
@@ -502,9 +494,7 @@ def generate_xls(project, selected_option):
         sheets["MainSheet"][f"W{5 + index}"] = len(vulnerabilitie.occurences)
         # Create vulnerabilities occurences sheets button
         sheets["MainSheet"][f"X{5 + index}"] = f"{vulnerabilitie.id} details"
-        sheets["MainSheet"][
-            f"X{5 + index}"
-        ].hyperlink = f"#'vulnerabilitie {vulnerabilitie.id}'!A1"
+        sheets["MainSheet"][f"X{5 + index}"].hyperlink = f"#'vulnerabilitie {vulnerabilitie.id}'!A1"
     # Set vulnerabilities occurences sheets
     for index, vulnerabilitie in enumerate(vulnerabilities):
         # Set mainSheet button
@@ -512,7 +502,7 @@ def generate_xls(project, selected_option):
         sheets[sheet_name].column_dimensions["A"].width = 15
         sheets[sheet_name]["A1"] = "MainSheet"
         # Set sheet data
-        sheets[sheet_name]["A1"].hyperlink = f"#'MainSheet'!A1"
+        sheets[sheet_name]["A1"].hyperlink = "#'MainSheet'!A1"
         sheets[sheet_name].column_dimensions["B"].width = 15
         sheets[sheet_name]["B1"] = f"Vulnerabilitie {vulnerabilitie.id}"
         sheets[sheet_name].merge_cells("C1:D1")
@@ -529,17 +519,12 @@ def generate_xls(project, selected_option):
                 # Center header text
                 cell.alignment = Alignment(horizontal="center", vertical="center")
                 # Set cells background color
-                cell.fill = PatternFill(
-                    start_color="DEE6BD", end_color="DEE6BD", fill_type="solid"
-                )
+                cell.fill = PatternFill(start_color="DEE6BD", end_color="DEE6BD", fill_type="solid")
         # Set occurences data
         for index, occurence in enumerate(vulnerabilitie.occurences):
             if (
                 (selected_option == "only_confirmed" and occurence.status == 1)
-                or (
-                    selected_option == "confirmed_and_undefined"
-                    and occurence.status in [1, 0]
-                )
+                or (selected_option == "confirmed_and_undefined" and occurence.status in [1, 0])
                 or (selected_option == "all")
             ):
                 sheets[sheet_name].merge_cells(f"A{4 + index}:D{4 + index}")

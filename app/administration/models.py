@@ -1,14 +1,13 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
+
 from sqlalchemy import Boolean, Column, Integer, String
 
 from app import db
 
 
 class LdapConfiguration(db.Model):
-
     __tablename__ = "LdapConfiguration"
 
     id = Column(Integer, primary_key=True)
@@ -24,6 +23,6 @@ class LdapConfiguration(db.Model):
     users_dn = Column(String, nullable=True)
     groups_dn = Column(String, nullable=True)
     user_rdn_attr = Column(String, nullable=True)
-    user_login_attr =  Column(String, nullable=True)
-    user_object_filter =  Column(String, nullable=True)
-    group_object_filter =  Column(String, nullable=True)
+    user_login_attr = Column(String, nullable=True)
+    user_object_filter = Column(String, nullable=True)
+    group_object_filter = Column(String, nullable=True)

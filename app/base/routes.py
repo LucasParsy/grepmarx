@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
@@ -9,37 +8,44 @@ import ssl
 from datetime import datetime
 from os import path
 
-from app import db, ldap_manager, login_manager
-from app.administration.models import LdapConfiguration
-from app.administration.util import validate_user_form
-from app.administration.forms import UserForm
-from app.base import blueprint, util
-from app.base.forms import LoginForm, CreateUserForm, CreateTeamForm
-from app.base.models import User, Team, team_members_association
-from app.rules.models import SupportedLanguage
-from app.base.util import (configure_ldap, init_db, last_12_months_analysis_count,
-                           remove_dir_content, verify_pass)
-from app.projects.util import get_user_projects_ids
-from app.constants import (AUTH_LDAP, AUTH_LOCAL, PROJECTS_SRC_PATH, ROLE_ADMIN,
-                           ROLE_GUEST, ROLE_USER, RULES_PATH)
-from app.projects.models import Project
-from app.rules.models import Rule, RulePack, RuleRepository
-from flask import (current_app, redirect, render_template, request, session,
-                   url_for, flash)
+from flask import current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from is_safe_url import is_safe_url
 from ldap3 import Tls
+
+from app import db, ldap_manager, login_manager
+from app.administration.forms import UserForm
+from app.administration.models import LdapConfiguration
+from app.administration.util import validate_user_form
+from app.base import blueprint, util
+from app.base.forms import CreateTeamForm, CreateUserForm, LoginForm
+from app.base.models import Team, User, team_members_association
+from app.base.util import (
+    configure_ldap,
+    init_db,
+    last_12_months_analysis_count,
+    remove_dir_content,
+    verify_pass,
+)
+from app.constants import (
+    AUTH_LDAP,
+    AUTH_LOCAL,
+    PROJECTS_SRC_PATH,
+    ROLE_ADMIN,
+    ROLE_GUEST,
+    ROLE_USER,
+    RULES_PATH,
+)
+from app.projects.models import Project
+from app.projects.util import get_user_projects_ids
+from app.rules.models import Rule, RulePack, RuleRepository, SupportedLanguage
 
 
 @blueprint.route("/")
 def route_default():
     # Init DB if first launch (eg. no user yet registered)
-    if not Team.query.filter(Team.name == 'Global').first():
-        global_team = Team(
-                name="Global",
-                creator=None,
-                user_id=None
-            )
+    if not Team.query.filter(Team.name == "Global").first():
+        global_team = Team(name="Global", creator=None, user_id=None)
         global_team.members = db.session.query(User).all()
         db.session.add(global_team)
         db.session.commit()
@@ -50,7 +56,7 @@ def route_default():
             remove_dir_content(PROJECTS_SRC_PATH)
         if path.exists(RULES_PATH):
             remove_dir_content(RULES_PATH)
-        #return to welcome page to create an account
+        # return to welcome page to create an account
     if db.session.query(User).count() == 0:
         return redirect(url_for("base_blueprint.welcome"))
     return redirect(url_for("base_blueprint.login"))
@@ -63,9 +69,9 @@ def welcome():
         return redirect(url_for("base_blueprint.login"))
     user_form = CreateUserForm(request.form)
     if "username" in request.form:
-        #Form is valid
+        # Form is valid
         error = validate_user_form(user_form)
-        #Check if data isn't already used
+        # Check if data isn't already used
         if error is not None:
             flash(error, "error")
             return render_template("welcome.html", error=error, form=user_form)
@@ -78,17 +84,16 @@ def welcome():
         flash("New user successfully added", "success")
         return redirect(url_for("base_blueprint.login"))
     else:
-        #invalid form
+        # invalid form
         return render_template("welcome.html", form=user_form)
+
 
 @blueprint.route("/login", methods=["GET", "POST"])
 def login():
     login_form = LoginForm(request.form)
     # Flag if LDAP is configured
     ldap_config = LdapConfiguration.query.first()
-    ldap_activated = (
-        True if ldap_config is not None and ldap_config.ldap_activated else False
-    )
+    ldap_activated = bool(ldap_config is not None and ldap_config.ldap_activated)
     if "login" in request.form:
         # read form data
         username = request.form["username"]
@@ -120,9 +125,7 @@ def login():
             response = ldap_manager.authenticate(username, password)
             # LDAP auth failed
             if response.status.value != 2:
-                current_app.logger.info(
-                    "LDAP Authentication failure (username was '%s')", username
-                )
+                current_app.logger.info("LDAP Authentication failure (username was '%s')", username)
                 return render_template(
                     "login.html",
                     msg="LDAP authentication failed",
@@ -134,9 +137,7 @@ def login():
             if user:
                 # User is not approved (guest)
                 if user.role == ROLE_GUEST:
-                    current_app.logger.info(
-                        "Guest user authenticated (user.id=%i)", user.id
-                    )
+                    current_app.logger.info("Guest user authenticated (user.id=%i)", user.id)
                     return render_template(
                         "login.html",
                         msg="Your account is pending administrator approval",
@@ -145,9 +146,7 @@ def login():
                     )
                 else:
                     login_user(user)
-                    current_app.logger.info(
-                        "LDAP authentication successful (user.id=%i)", user.id
-                    )
+                    current_app.logger.info("LDAP authentication successful (user.id=%i)", user.id)
                     return redirect(url_for("base_blueprint.route_default"))
             # Create a new LDAP user in DB
             else:
@@ -165,15 +164,11 @@ def login():
                 Global_team = Team.query.filter_by(name="Global").first_or_404()
                 Global_team.members.append(user)
                 db.session.commit()
-                current_app.logger.info(
-                    "New user configuration added (user.id=%i)", user.id
-                )
+                current_app.logger.info("New user configuration added (user.id=%i)", user.id)
                 # Login only if admin approval is not required
                 if not ldap_config.users_approval:
                     login_user(user)
-                    current_app.logger.info(
-                        "Authentication successful (user.id=%i)", user.id
-                    )
+                    current_app.logger.info("Authentication successful (user.id=%i)", user.id)
                     return redirect(url_for("base_blueprint.route_default"))
                 else:
                     return render_template(
@@ -189,14 +184,10 @@ def login():
                 user.last_login_on = datetime.now()
                 db.session.commit()
                 login_user(user)
-                current_app.logger.info(
-                    "Authentication successful (user.id=%i)", user.id
-                )
+                current_app.logger.info("Authentication successful (user.id=%i)", user.id)
                 return redirect(url_for("base_blueprint.route_default"))
             # Something (user or pass) is not ok
-            current_app.logger.info(
-                "Authentication failure (username was '%s')", username
-            )
+            current_app.logger.info("Authentication failure (username was '%s')", username)
             return render_template(
                 "login.html",
                 msg="Wrong user or password",
@@ -204,9 +195,7 @@ def login():
                 ldap_activated=ldap_activated,
             )
     if not current_user.is_authenticated:
-        return render_template(
-            "login.html", form=login_form, ldap_activated=ldap_activated
-        )
+        return render_template("login.html", form=login_form, ldap_activated=ldap_activated)
     return redirect(url_for("base_blueprint.index"))
 
 
@@ -215,6 +204,7 @@ def logout():
     current_app.logger.info("User logged out (user.id=%i)", current_user.id)
     logout_user()
     return redirect(url_for("base_blueprint.login"))
+
 
 @blueprint.route("/teams_setting/remove/<team_id>")
 @login_required
@@ -230,6 +220,7 @@ def team_remove(team_id):
             return redirect(url_for("base_blueprint.user_edit"))
     return render_template("403.html"), 403
 
+
 @blueprint.route("teams_setting/edit/<team_id>", methods=["GET", "POST"])
 @login_required
 def team_edit(team_id):
@@ -239,33 +230,33 @@ def team_edit(team_id):
     # check if acces is authorized
     if current_user.username == edit_team.creator or admin:
         # get sif is there is filter for members or projects
-        member_name = request.form.get('member_name', '')
-        project_name = request.form.get('project_name', '')
+        member_name = request.form.get("member_name", "")
+        project_name = request.form.get("project_name", "")
         if teamForm.members.data:
             edit_team.members = User.query.filter(User.id.in_(teamForm.members.data)).all()
         if teamForm.projects.data:
             edit_team.projects = Project.query.filter(Project.id.in_(teamForm.projects.data)).all()
-        if request.form.get('sort_member_button'):
+        if request.form.get("sort_member_button"):
             return render_template(
-            "team_edit.html",
-            edit=True,
-            form=teamForm,
-            user=current_user,
-            team=edit_team,
-            member_name=member_name,
-            project_name=project_name,
-            admin=admin,
+                "team_edit.html",
+                edit=True,
+                form=teamForm,
+                user=current_user,
+                team=edit_team,
+                member_name=member_name,
+                project_name=project_name,
+                admin=admin,
             )
-        if request.form.get('sort_project_button'):
+        if request.form.get("sort_project_button"):
             return render_template(
-            "team_edit.html",
-            edit=True,
-            form=teamForm,
-            user=current_user,
-            team=edit_team,
-            member_name=member_name,
-            project_name=project_name,
-            admin=admin,
+                "team_edit.html",
+                edit=True,
+                form=teamForm,
+                user=current_user,
+                team=edit_team,
+                member_name=member_name,
+                project_name=project_name,
+                admin=admin,
             )
         if len(request.form) > 0:
             if teamForm.validate_on_submit():
@@ -283,15 +274,15 @@ def team_edit(team_id):
                     return redirect(url_for("base_blueprint.user_edit"))
             else:
                 return render_template(
-                "team_edit.html",
-                edit=True,
-                form=teamForm,
-                user=current_user,
-                team=edit_team,
-                member_name=member_name,
-                project_name=project_name,
-                admin=admin,
-            )
+                    "team_edit.html",
+                    edit=True,
+                    form=teamForm,
+                    user=current_user,
+                    team=edit_team,
+                    member_name=member_name,
+                    project_name=project_name,
+                    admin=admin,
+                )
         else:
             teamForm.name.data = edit_team.name
             return render_template(
@@ -307,6 +298,7 @@ def team_edit(team_id):
     else:
         return render_template("403.html"), 403
 
+
 @blueprint.route("teams_setting/add", methods=["POST", "GET"])
 @login_required
 def team_add():
@@ -314,9 +306,7 @@ def team_add():
     teamForm = CreateTeamForm()
     if request.method == "POST" and teamForm.validate_on_submit():
         new_team = Team(
-            name=teamForm.name.data,
-            creator=current_user.username,
-            user_id=current_user.id
+            name=teamForm.name.data, creator=current_user.username, user_id=current_user.id
         )
         member_ids = teamForm.members.data
         members = User.query.filter(User.id.in_(member_ids)).all()
@@ -332,19 +322,24 @@ def team_add():
             return redirect(url_for("base_blueprint.teams_setting"))
         else:
             return redirect(url_for("base_blueprint.user_edit"))
-    return render_template("team_edit.html", user=current_user, form=teamForm, edit=False, team=None, member_name="", project_name="")
+    return render_template(
+        "team_edit.html",
+        user=current_user,
+        form=teamForm,
+        edit=False,
+        team=None,
+        member_name="",
+        project_name="",
+    )
+
 
 @blueprint.route("/teams_setting", methods=["GET", "POST"])
 @login_required
 def teams_setting():
     admin = util.is_admin(current_user.role)
     if admin:
-        if not Team.query.filter(Team.name == 'Global').first():
-            global_team = Team(
-                    name="Global",
-                    creator=None,
-                    user_id=None
-                )
+        if not Team.query.filter(Team.name == "Global").first():
+            global_team = Team(name="Global", creator=None, user_id=None)
             global_team.members = db.session.query(User).all()
             db.session.add(global_team)
             db.session.commit()
@@ -352,9 +347,7 @@ def teams_setting():
         teamTable = Team.query.all()
         if request.method == "POST" and teamForm.validate_on_submit():
             new_team = Team(
-                name=teamForm.name.data,
-                creator=current_user.username,
-                user_id=current_user.id
+                name=teamForm.name.data, creator=current_user.username, user_id=current_user.id
             )
             member_ids = teamForm.members.data
             members = User.query.filter(User.id.in_(member_ids)).all()
@@ -367,11 +360,16 @@ def teams_setting():
             db.session.add(new_team)
             db.session.commit()
             return redirect(url_for("base_blueprint.teams_setting", edit=False))
-        return render_template("teams_setting.html", user=current_user, segment="teams", form=teamForm, teamTable=teamTable, edit=False)
-    else :
+        return render_template(
+            "teams_setting.html",
+            user=current_user,
+            segment="teams",
+            form=teamForm,
+            teamTable=teamTable,
+            edit=False,
+        )
+    else:
         return render_template("403.html"), 403
-
-
 
 
 @blueprint.route("/switch-theme")
@@ -389,12 +387,8 @@ def switch_theme():
 @blueprint.route("/dashboard")
 @login_required
 def index():
-    if not Team.query.filter(Team.name == 'Global').first():
-        global_team = Team(
-                name="Global",
-                creator=None,
-                user_id=None
-            )
+    if not Team.query.filter(Team.name == "Global").first():
+        global_team = Team(name="Global", creator=None, user_id=None)
         global_team.members = db.session.query(User).all()
         db.session.add(global_team)
         db.session.commit()
@@ -414,14 +408,14 @@ def index():
         segment="dashboard",
     )
 
+
 @blueprint.route("/user_edit", methods=["GET", "POST"])
 @login_required
-def user_edit() :
+def user_edit():
     admin = util.is_admin(current_user.role)
     edit_user = User.query.filter_by(id=current_user.id).first()
     user_teams = (
-        Team.query
-        .join(team_members_association)
+        Team.query.join(team_members_association)
         .join(User, team_members_association.c.user_id == User.id)
         .filter(User.id == current_user.id)
         .all()
@@ -447,7 +441,7 @@ def user_edit() :
                     user=current_user,
                     segment="users",
                     teams=user_teams,
-                    admin=admin
+                    admin=admin,
                 )
             # Change the password if needed only
             if user_form.password.data == "":

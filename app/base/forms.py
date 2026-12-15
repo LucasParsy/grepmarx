@@ -1,12 +1,18 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2019 - present AppSeed.us
 """
 
 from flask_wtf import FlaskForm
-from wtforms import (HiddenField, PasswordField, SelectChoice, SelectField, SelectMultipleField,
-                     StringField, widgets)
+from wtforms import (
+    HiddenField,
+    PasswordField,
+    SelectChoice,
+    SelectMultipleField,
+    StringField,
+    widgets,
+)
 from wtforms.validators import DataRequired, Email, Regexp
+
 from app.base.models import User
 from app.projects.models import Project
 
@@ -40,9 +46,9 @@ class CreateAccountForm(FlaskForm):
             ),
         ],
     )
-    password = PasswordField("Password", id="pwd_login", validators=[DataRequired()])
     email = StringField("Email", id="email_create", validators=[DataRequired(), Email()])
     password = PasswordField("Password", id="pwd_create", validators=[DataRequired()])
+
 
 class CreateUserForm(FlaskForm):
     id = HiddenField("User id")
@@ -57,41 +63,57 @@ class CreateUserForm(FlaskForm):
             ),
         ],
     )
-    first_name = StringField("First name", id="user-first-name", validators=[
+    first_name = StringField(
+        "First name",
+        id="user-first-name",
+        validators=[
             Regexp(
                 "^[a-zA-Z0-9]+$",
                 message="First name must contain only letters characters",
             ),
-        ],)
-    last_name = StringField("Last name", id="user-last-name", validators=[
+        ],
+    )
+    last_name = StringField(
+        "Last name",
+        id="user-last-name",
+        validators=[
             Regexp(
                 "^[a-zA-Z0-9]+$",
                 message="Last name must contain only letters characters",
             ),
-        ],)
+        ],
+    )
     email = StringField("Email", id="user-email", validators=[Email()])
     password = PasswordField("Password", id="user-password", validators=[DataRequired()])
-    password_confirm = PasswordField("Confirm password", id="user-confirm-password", validators=[DataRequired()])
+    password_confirm = PasswordField(
+        "Confirm password", id="user-confirm-password", validators=[DataRequired()]
+    )
+
 
 class MultiCheckboxField(SelectMultipleField):
     widget = widgets.ListWidget(prefix_label=False)
     option_widget = widgets.CheckboxInput()
 
+
 class CreateTeamForm(FlaskForm):
-    name = StringField("Team name", id="team-name", validators=[
+    name = StringField(
+        "Team name",
+        id="team-name",
+        validators=[
             Regexp(
                 "^[a-zA-Z0-9 -_]+$",
                 message="Team's name can only contain letters, digits, - or _.",
             ),
-            DataRequired()
-        ],)
+            DataRequired(),
+        ],
+    )
     members = MultiCheckboxField("Team members", validators=[DataRequired()])
     projects = MultiCheckboxField("Projects")
     member_name = StringField()
     project_name = StringField()
 
     def __init__(self, *args, **kwargs):
-        super(CreateTeamForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         # Take all database users and put them in members
         self.members.choices = [SelectChoice(user.id, user.username) for user in User.query.all()]
         self.projects.choices = [

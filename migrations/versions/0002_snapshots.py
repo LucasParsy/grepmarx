@@ -25,13 +25,13 @@ Revises: 0001_baseline
 Create Date: 2026-12-10 18:00:00.000000
 
 """
+
 import logging
 import os
 import shutil
 
-from alembic import context, op
 import sqlalchemy as sa
-
+from alembic import context, op
 
 # revision identifiers, used by Alembic.
 revision = "0002_snapshots"
@@ -86,13 +86,20 @@ def move_files() -> None:
     if not os.path.isdir(PROJECTS_PATH):
         logger.warning(
             "%s not found in %s: project files not moved to the snapshots layout",
-            PROJECTS_PATH, os.getcwd(),
+            PROJECTS_PATH,
+            os.getcwd(),
         )
         return
-    rows = op.get_bind().execute(sa.text(
-        'SELECT s.project_id, s.id, s.archive_filename, a.id FROM "Snapshot" s '
-        'LEFT JOIN "Analysis" a ON a.snapshot_id = s.id ORDER BY s.id, a.id'
-    )).all()
+    rows = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                'SELECT s.project_id, s.id, s.archive_filename, a.id FROM "Snapshot" s '
+                'LEFT JOIN "Analysis" a ON a.snapshot_id = s.id ORDER BY s.id, a.id'
+            )
+        )
+        .all()
+    )
     # One snapshot per project; its latest analysis gets the project's reports
     latest: dict[tuple[int, int, str | None], int | None] = {}
     for project_id, snapshot_id, archive_filename, analysis_id in rows:
@@ -147,9 +154,9 @@ def upgrade() -> None:
     # One snapshot per project, dated by its first scan (projects never scanned: now)
     execute(
         'INSERT INTO "Snapshot" (project_id, created_on, creator_id, archive_filename, '
-        'archive_sha256sum) '
+        "archive_sha256sum) "
         'SELECT p.id, COALESCE((SELECT MIN(a.started_on) FROM "Analysis" a '
-        'WHERE a.project_id = p.id), CURRENT_TIMESTAMP), p.creator_id, p.archive_filename, '
+        "WHERE a.project_id = p.id), CURRENT_TIMESTAMP), p.creator_id, p.archive_filename, "
         'p.archive_sha256sum FROM "Project" p ORDER BY p.id'
     )
 
@@ -186,9 +193,7 @@ def upgrade() -> None:
         batch_op.drop_column("project_id")
         batch_op.alter_column("snapshot_id", existing_type=sa.Integer(), nullable=False)
         batch_op.alter_column("status", existing_type=sa.Integer(), nullable=False)
-        batch_op.create_foreign_key(
-            "fk_analysis_snapshot_id", "Snapshot", ["snapshot_id"], ["id"]
-        )
+        batch_op.create_foreign_key("fk_analysis_snapshot_id", "Snapshot", ["snapshot_id"], ["id"])
     with op.batch_alter_table("AppInspector", schema=None) as batch_op:
         batch_op.drop_column("project_id")
         batch_op.alter_column("analysis_id", existing_type=sa.Integer(), nullable=False)
@@ -231,9 +236,7 @@ def downgrade() -> None:
         batch_op.drop_constraint("fk_appinspector_analysis_id", type_="foreignkey")
         batch_op.drop_column("analysis_id")
         batch_op.add_column(sa.Column("project_id", sa.Integer(), nullable=True))
-        batch_op.create_foreign_key(
-            "fk_appinspector_project_id", "Project", ["project_id"], ["id"]
-        )
+        batch_op.create_foreign_key("fk_appinspector_project_id", "Project", ["project_id"], ["id"])
 
     with op.batch_alter_table("Analysis", schema=None) as batch_op:
         batch_op.drop_constraint("fk_analysis_snapshot_id", type_="foreignkey")
@@ -241,9 +244,7 @@ def downgrade() -> None:
         batch_op.drop_column("status")
         batch_op.drop_column("snapshot_id")
         batch_op.add_column(sa.Column("project_id", sa.Integer(), nullable=True))
-        batch_op.create_foreign_key(
-            "fk_analysis_project_id", "Project", ["project_id"], ["id"]
-        )
+        batch_op.create_foreign_key("fk_analysis_project_id", "Project", ["project_id"], ["id"])
 
     with op.batch_alter_table("Project", schema=None) as batch_op:
         batch_op.add_column(sa.Column("error_message", sa.String(), nullable=True))

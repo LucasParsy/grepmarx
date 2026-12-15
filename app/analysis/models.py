@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -8,7 +7,6 @@ import os
 from sqlalchemy import Boolean, Column, Integer, String
 
 from app import db
-from app.rules.models import analysis_to_rule_pack_association_table
 from app.constants import (
     ANALYSES_FOLDER,
     ANALYSIS_RULES_FOLDER,
@@ -18,7 +16,7 @@ from app.constants import (
     STATUS_NEW,
     TO_REVIEW,
 )
-
+from app.rules.models import analysis_to_rule_pack_association_table
 
 
 class Analysis(db.Model):
@@ -86,7 +84,6 @@ class Analysis(db.Model):
 
 
 class Vulnerability(db.Model):
-
     __tablename__ = "Vulnerability"
 
     id = Column(Integer, primary_key=True)
@@ -107,7 +104,6 @@ class Vulnerability(db.Model):
 
 
 class Occurence(db.Model):
-
     __tablename__ = "Occurence"
 
     id = Column(Integer, primary_key=True)
@@ -123,7 +119,6 @@ class Occurence(db.Model):
 
 
 class Position(db.Model):
-
     __tablename__ = "Position"
 
     id = Column(Integer, primary_key=True)
@@ -136,7 +131,6 @@ class Position(db.Model):
 
 
 class DataflowPosition(db.Model):
-
     __tablename__ = "DataflowPosition"
 
     id = Column(Integer, primary_key=True)
@@ -159,9 +153,7 @@ class VulnerableDependency(db.Model):
     analysis_id = db.Column(db.Integer, db.ForeignKey("Analysis.id"), nullable=False)
     analysis = db.relationship(
         "Analysis",
-        backref=db.backref(
-            "vulnerable_dependencies", lazy=True, cascade="all, delete-orphan"
-        ),
+        backref=db.backref("vulnerable_dependencies", lazy=True, cascade="all, delete-orphan"),
     )
     common_id = Column(String, nullable=False)
     bom_ref = Column(String, nullable=False)
@@ -180,7 +172,7 @@ class VulnerableDependency(db.Model):
     fix_version = Column(String)
     prioritized = Column(Boolean)
     vendor_confirmed = Column(Boolean)
-    direct_usage  = Column(Boolean)
+    direct_usage = Column(Boolean)
     distro_specific = Column(Boolean)
     direct_dep = Column(Boolean)
     known_exploit = Column(Boolean)
@@ -198,6 +190,7 @@ class VulnerableDependency(db.Model):
     malicious = Column(Boolean)
     source_files = Column(String)
 
+
 class VulnerableDependencyReference(db.Model):
     __tablename__ = "VulnerableDependencyReference"
 
@@ -214,7 +207,6 @@ class VulnerableDependencyReference(db.Model):
 
 
 class AppInspector(db.Model):
-
     __tablename__ = "AppInspector"
 
     id = Column(Integer, primary_key=True)
@@ -223,12 +215,9 @@ class AppInspector(db.Model):
 
 
 class Match(db.Model):
-
     __tablename__ = "Match"
     id = Column(Integer, primary_key=True)
-    app_inspector_id = db.Column(
-        db.Integer, db.ForeignKey("AppInspector.id"), nullable=False
-    )
+    app_inspector_id = db.Column(db.Integer, db.ForeignKey("AppInspector.id"), nullable=False)
     appinspector = db.relationship(
         "AppInspector",
         backref=db.backref("match", lazy=True, cascade="all, delete-orphan"),
@@ -242,7 +231,6 @@ class Match(db.Model):
 
 
 class InspectorTag(db.Model):
-
     __tablename__ = "InspectorTag"
 
     id = Column(Integer, primary_key=True)

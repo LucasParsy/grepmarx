@@ -1,0 +1,11 @@
+# Ruff (linter + formatter): run on the files of each commit, see CLAUDE.md.
+line-length = 100
+target-version = "py315"
+extend-exclude = ["app/third-party", "data", "scratchpadTest"]
+
+[lint]
+ignore = [
+    "BLE001",  # catching Exception is deliberate: a scanner failure must not fail the scan
+    "RUF012",  # class attributes of WTForms forms and Flask config are plain values
+    "SIM102",  # nested ifs are sometimes clearer than one long condition
+]

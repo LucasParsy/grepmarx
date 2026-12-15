@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -44,7 +43,7 @@ class Project(db.Model):
         return os.path.join(PROJECTS_SRC_PATH, str(self.id))
 
     @property
-    def latest_snapshot(self) -> "Snapshot | None":
+    def latest_snapshot(self) -> Snapshot | None:
         return self.snapshots[-1] if self.snapshots else None
 
     @property
@@ -122,7 +121,6 @@ class Snapshot(db.Model):
 
 
 class ProjectLinesCount(db.Model):
-
     __tablename__ = "ProjectLinesCount"
 
     id = Column("id", Integer, primary_key=True)
@@ -137,7 +135,6 @@ class ProjectLinesCount(db.Model):
 
 
 class LanguageLinesCount(db.Model):
-
     __tablename__ = "LanguageLinesCount"
 
     id = Column("id", Integer, primary_key=True)
@@ -148,12 +145,8 @@ class LanguageLinesCount(db.Model):
     comment_count = Column(Integer)
     code_count = Column(Integer)
     complexity_count = Column(Integer)
-    project_lines_count_id = Column(
-        Integer, ForeignKey("ProjectLinesCount.id"), nullable=False
-    )
+    project_lines_count_id = Column(Integer, ForeignKey("ProjectLinesCount.id"), nullable=False)
     project_lines_count = db.relationship(
         "ProjectLinesCount",
-        backref=db.backref(
-            "language_lines_counts", lazy=True, cascade="all, delete-orphan"
-        ),
+        backref=db.backref("language_lines_counts", lazy=True, cascade="all, delete-orphan"),
     )

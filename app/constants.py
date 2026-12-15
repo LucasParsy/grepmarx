@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -16,7 +15,9 @@ ROLE_GUEST = "2"
 
 # Analysis constants
 
-IGNORE_LIST = ".min.js,.spec.ts,/node_modules/,/pods/,/vendor/,/test/,/tests/,/Test/,/Tests/,mock,Mock"
+IGNORE_LIST = (
+    ".min.js,.spec.ts,/node_modules/,/pods/,/vendor/,/test/,/tests/,/Test/,/Tests/,mock,Mock"
+)
 RESULT_FOLDER = "reports"
 SCAN_EXPORTS_FOLDER = "reports"
 DEPSCAN = "depscan"
@@ -28,12 +29,12 @@ APPLICATION_INSPECTOR = os.environ.get(
 )
 OPENGREP = os.environ.get("GREPMARX_OPENGREP") or shutil.which("opengrep") or "opengrep"
 OPENGREP_MAX_FILES = 10000
-OPENGREP_TIMEOUT = 3600 # 1 hour
-OPENGREP_VALIDATE_TIMEOUT = 300 # 5 minutes, rule validation (one call per rule repository)
-DEPSCAN_TIMEOUT = 1800 # 30 minutes
+OPENGREP_TIMEOUT = 3600  # 1 hour
+OPENGREP_VALIDATE_TIMEOUT = 300  # 5 minutes, rule validation (one call per rule repository)
+DEPSCAN_TIMEOUT = 1800  # 30 minutes
 # depscan vulnerability database location when VDB_HOME is not set
 DEPSCAN_DEFAULT_VDB_HOME = "data/vdb"
-APPLICATION_INSPECTOR_TIMEOUT=900 # 15 minutes
+APPLICATION_INSPECTOR_TIMEOUT = 900  # 15 minutes
 
 # Project constants
 
@@ -69,8 +70,8 @@ SEVERITY_MEDIUM = "medium"
 SEVERITY_LOW = "low"
 SEVERITY_INFO = "info"
 RULES_PATH = "data/rules/"
-LOCAL_RULES ="local_rules"
-LOCAL_RULES_PATH ="data/rules/" + LOCAL_RULES + "/"
+LOCAL_RULES = "local_rules"
+LOCAL_RULES_PATH = "data/rules/" + LOCAL_RULES + "/"
 RULE_EXTENSIONS = {".yaml", ".yml"}
 OWASP_TOP10_LINKS = {
     "A01": "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
@@ -156,7 +157,7 @@ INSIGHTS_ICONS = {
     "bug_Bounty_target": "fa-solid fa-money-bill",
     "reachable": "fa-regular fa-circle-dot",
     "reachable_and_Exploitable": "fa-solid fa-bullseye",
-    "malicious": "fa-solid fa-skull"
+    "malicious": "fa-solid fa-skull",
 }
 
 INSIGHTS_COLORS = {
@@ -176,5 +177,5 @@ INSIGHTS_COLORS = {
     "bug_Bounty_target": "lightblue",
     "reachable": "orange",
     "reachable_and_Exploitable": "danger",
-    "malicious": "danger"
+    "malicious": "danger",
 }

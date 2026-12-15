@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -8,21 +7,23 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from glob import glob
 from datetime import datetime
+from glob import glob
 from shutil import rmtree
 from urllib.parse import urlparse, urlunparse
 
 import git
 from flask import current_app
+from yaml import YAMLError, safe_load
+
 from app import db
 from app.constants import (
     LOCAL_RULES,
-    RULE_EXTENSIONS,
-    RULES_PATH,
     LOCAL_RULES_PATH,
     OPENGREP,
     OPENGREP_VALIDATE_TIMEOUT,
+    RULE_EXTENSIONS,
+    RULES_PATH,
     SEVERITY_CRITICAL,
     SEVERITY_HIGH,
     SEVERITY_INFO,
@@ -30,7 +31,6 @@ from app.constants import (
     SEVERITY_MEDIUM,
 )
 from app.rules.models import Rule, RuleRepository, SupportedLanguage
-from yaml import YAMLError, safe_load
 
 ##
 ## Rule utils
@@ -62,7 +62,7 @@ def sync_db(rules_folder: str) -> list[str]:
     registered = {repo.name for repo in RuleRepository.query.all()} | {LOCAL_RULES}
     skipped_folders = set()
     # Get all YML files in the folder
-    rules_filenames = list()
+    rules_filenames = []
     for c_ext in RULE_EXTENSIONS:
         rules_filenames += glob(
             pathname=os.path.join(rules_folder, "**", "*" + c_ext), recursive=True
@@ -104,7 +104,8 @@ def sync_db(rules_folder: str) -> list[str]:
             rule.file_path.split(os.path.sep)[0] in skipped_folders
         ):
             current_app.logger.info(
-                "Delete from DB rule which isn't in repos anymore: %s", rule.file_path + " / " + rule.title
+                "Delete from DB rule which isn't in repos anymore: %s",
+                rule.file_path + " / " + rule.title,
             )
             db.session.delete(rule)
     db.session.commit()
@@ -145,6 +146,7 @@ def validate_rules(path: str) -> RuleValidation | None:
             capture_output=True,
             text=True,
             timeout=OPENGREP_VALIDATE_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         current_app.logger.error("opengrep --validate failed on %s: %r", path, e)
@@ -211,12 +213,20 @@ def save_rule_in_db(
         current_app.logger.debug(e)
         errors = validation.errors_for(filename) if validation else []
         return 0, [f"{file_path}: {'; '.join(errors or ['not parseable YAML'])}"]
-    if not isinstance(yml_rules, dict) or "rules" not in yml_rules or file_path.endswith(".test.yaml"):
+    if (
+        not isinstance(yml_rules, dict)
+        or "rules" not in yml_rules
+        or file_path.endswith(".test.yaml")
+    ):
         return 0, []
     if not isinstance(yml_rules["rules"], list):
         return 0, [f"{file_path}: 'rules' is not a list"]
     if validation:
-        rule_ids = [r["id"] for r in yml_rules["rules"] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        rule_ids = [
+            r["id"]
+            for r in yml_rules["rules"]
+            if isinstance(r, dict) and isinstance(r.get("id"), str)
+        ]
         errors = validation.errors_for(filename, rule_ids)
         if errors:
             current_app.logger.info("Rule file rejected by opengrep: %s: %s", filename, errors)
@@ -247,13 +257,12 @@ def save_rule_in_db(
         # Associate the rule with a known, supported language
         if "languages" in c_rule:
             # reset to avoid duplicates in RuleToSupportedLanguageAssociation!
-            rule.languages = list()
+            rule.languages = []
             for c_language in c_rule["languages"]:
                 for c_sl in supported_languages:
                     # Check if the SupportedLanguage's name or shortname matches with the rule's language
                     if c_sl.name.lower() == c_language.lower() or (
-                        c_sl.shortname is not None
-                        and c_sl.shortname.lower() == c_language.lower()
+                        c_sl.shortname is not None and c_sl.shortname.lower() == c_language.lower()
                     ):
                         rule.languages.append(c_sl)
         # Add metadata: OWASP and CWE ids
@@ -295,7 +304,7 @@ def save_rule_in_db(
 
 
 def local_rule_path(name: str) -> str:
-    """normalized path of the local rule file """
+    """normalized path of the local rule file"""
     return os.path.join(LOCAL_RULES_PATH, name.replace(" ", "_").lower() + ".yml")
 
 
@@ -317,7 +326,9 @@ def local_rule_conflicts(name: str, code: str) -> list[str]:
     ids = {r["id"] for r in rules or [] if isinstance(r, dict) and isinstance(r.get("id"), str)}
     if ids:
         for rule in Rule.query.filter(Rule.repository_id.is_(None), Rule.title.in_(ids)):
-            conflicts.append(f"rule id '{rule.title}' is already used by local rule {rule.file_path}")
+            conflicts.append(
+                f"rule id '{rule.title}' is already used by local rule {rule.file_path}"
+            )
     return conflicts
 
 
@@ -344,11 +355,7 @@ def generate_severity(roc):
     Args:
         roc (Rule/Vulnerability): rule/vulnerability object already populated with at least the original severity level
     """
-    if (
-        roc.impact is not None
-        and roc.likelihood is not None
-        and roc.confidence is not None
-    ):
+    if roc.impact is not None and roc.likelihood is not None and roc.confidence is not None:
         total = 0
         for level in (roc.impact, roc.likelihood, roc.confidence):
             if level == "HIGH":
@@ -411,7 +418,7 @@ def comma_separated_to_list(comma_separated):
     # Split the string into a list, then remove empty and duplicate elements
     r_list = list(dict.fromkeys(filter(None, comma_separated.split(","))))
     # Convert elements to integers
-    for i in range(0, len(r_list)):
+    for i in range(len(r_list)):
         r_list[i] = int(r_list[i])
     return r_list
 
@@ -434,14 +441,9 @@ def clone_rule_repo(repo):
     else:
         parsed = urlparse(repo.uri)
         netloc = f"{repo.username}:{repo.token}@{parsed.netloc}"
-        clone_uri = urlunparse((
-            parsed.scheme,
-            netloc,
-            parsed.path,
-            parsed.params,
-            parsed.query,
-            parsed.fragment
-        ))
+        clone_uri = urlunparse(
+            (parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)
+        )
     git.Repo.clone_from(clone_uri, repo_path)
     repo.last_update_on = datetime.now()
     db.session.commit()

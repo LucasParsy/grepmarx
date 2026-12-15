@@ -1,8 +1,8 @@
 """Administration: users, teams, LDAP configuration and login, rule repositories."""
+
 from __future__ import annotations
 
 import pytest
-
 from sample_data import ADMIN_PASSWORD
 
 LDAP_SETTINGS = {
@@ -84,6 +84,7 @@ def test_repository_form_rejects_empty_values(client, db_context) -> None:
     assert response.status_code == 200  # form shown again with errors
     with db_context():
         assert RuleRepository.query.count() == count
+
 
 @pytest.mark.network
 def test_ldap_configuration_and_failed_login(client, anonymous_client, db_context) -> None:

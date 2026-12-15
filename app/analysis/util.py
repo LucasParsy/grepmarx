@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
@@ -6,25 +5,20 @@ Copyright (c) 2021 - present Orange Cyberdefense
 import html
 import json
 import logging
-import re
 import os
 import re
+import subprocess
+from collections import defaultdict
 from datetime import datetime
-from difflib import Match
 from glob import glob
 from shutil import copyfile, rmtree
-import subprocess
-import traceback
-import redis
-from yaml import safe_dump, safe_load
+
+from flask import current_app
 from packageurl import PackageURL
-
-from flask import current_app, make_response
-
+from yaml import safe_dump, safe_load
 
 from app import celery, db
 from app.analysis.models import (
-    Analysis,
     Analysis,
     AppInspector,
     DataflowPosition,
@@ -43,27 +37,26 @@ from app.constants import (
     DEPSCAN_DEFAULT_VDB_HOME,
     DEPSCAN_TIMEOUT,
     EXTRACT_FOLDER_NAME,
-    PROJECTS_SRC_PATH,
-    RULE_EXTENSIONS,
-    RULES_PATH,
-    SNAPSHOTS_FOLDER,
+    INSIGHTS_MAPPING,
     OPENGREP,
     OPENGREP_MAX_FILES,
     OPENGREP_TIMEOUT,
+    PROJECTS_SRC_PATH,
+    RULE_EXTENSIONS,
+    RULES_PATH,
     SEVERITY_CRITICAL,
     SEVERITY_HIGH,
     SEVERITY_INFO,
     SEVERITY_LOW,
     SEVERITY_MEDIUM,
+    SNAPSHOTS_FOLDER,
     STATUS_ABORTED,
     STATUS_ANALYZING,
     STATUS_ERROR,
     STATUS_FINISHED,
-    INSIGHTS_MAPPING,
 )
 from app.projects.util import update_project_summary
 from app.rules.util import generate_severity
-from collections import defaultdict
 
 ##
 ## Analysis utils
@@ -95,10 +88,12 @@ def async_scan(self, analysis_id, scans, exports):
     warnings: list[str] = []
     try:
         progress(analysis, 0)
-    
+
         # SAST scan: invoke opengrep if scan selected
-        if "SAST" in scans :
-            current_app.logger.info("[Analysis %i] Copying the rules of the selected rule packs", analysis.id)
+        if "SAST" in scans:
+            current_app.logger.info(
+                "[Analysis %i] Copying the rules of the selected rule packs", analysis.id
+            )
             try:
                 import_rules(analysis, analysis.rules_path)
             except FileNotFoundError as e:
@@ -106,13 +101,17 @@ def async_scan(self, analysis_id, scans, exports):
                     f"Rule file not found ({e.filename}): synchronize the rules from the "
                     "'Analysis rules' page"
                 ) from e
-            files_to_scan, scan_path, project_rules_path, ignore = generate_opengrep_options(analysis)
+            files_to_scan, scan_path, project_rules_path, ignore = generate_opengrep_options(
+                analysis
+            )
             progress(analysis, 5)
-            warnings += sast_scan(analysis, files_to_scan, scan_path, project_rules_path, ignore, exports)
+            warnings += sast_scan(
+                analysis, files_to_scan, scan_path, project_rules_path, ignore, exports
+            )
             progress(analysis, 30)
 
         # SCA scan: invoke depscan if scan selected
-        if "SCA" in scans :
+        if "SCA" in scans:
             sca_result, sca_warnings = sca_scan(analysis)
             warnings += sca_warnings
             progress(analysis, 60)
@@ -120,7 +119,7 @@ def async_scan(self, analysis_id, scans, exports):
             progress(analysis, 70)
 
         # Inspector scan: invoke ApplicationInspector if scan selected
-        if "Appinspector" in scans :
+        if "Appinspector" in scans:
             inspector_result, inspector_warnings = inspector_scan(analysis)
             warnings += inspector_warnings
             progress(analysis, 80)
@@ -154,6 +153,7 @@ def async_scan(self, analysis_id, scans, exports):
         analysis.project.id,
     )
 
+
 def remove_analysis(analysis: Analysis) -> str:
     """Delete an analysis, its results and its files
     Refused (nothing deleted) while the analysis is running.
@@ -178,9 +178,7 @@ def stop_analysis(analysis):
     analysis.status = STATUS_ABORTED
     analysis.task_id = ""
     db.session.commit()
-    current_app.logger.info(
-        "Analysis stopped for project with id=%i", analysis.project.id
-    )
+    current_app.logger.info("Analysis stopped for project with id=%i", analysis.project.id)
 
 
 ##
@@ -196,9 +194,9 @@ def parse_ignore_list(ignore_string):
 
 def remove_ignored_files(files_paths, ignore, scan_path):
     """Args:
-        files_paths (list): on-disk paths of the files to filter
-        ignore (set): patterns of paths / filenames / extensions to skip
-        scan_path (str): root folder of the project's sources
+    files_paths (list): on-disk paths of the files to filter
+    ignore (set): patterns of paths / filenames / extensions to skip
+    scan_path (str): root folder of the project's sources
     """
     if not ignore:
         return files_paths
@@ -277,9 +275,11 @@ def sast_scan(
     current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
     if timed_out_chunks:
         return [
-            f"SAST (opengrep): {timed_out_chunks}/{total_scans} execution(s) timed out after "
-            f"{OPENGREP_TIMEOUT} seconds, {unscanned_files}/{len(files_to_scan)} files were "
-            "not scanned: results are incomplete."
+            (
+                f"SAST (opengrep): {timed_out_chunks}/{total_scans} execution(s) timed out after "
+                f"{OPENGREP_TIMEOUT} seconds, {unscanned_files}/{len(files_to_scan)} files were "
+                "not scanned: results are incomplete."
+            )
         ]
     return []
 
@@ -310,7 +310,7 @@ def opengrep_invoke(
         project_rules_path,
         "--dataflow-traces",
         "--disable-nosem",
-        "--json"
+        "--json",
     ]
     cmd += [f"--{fmt}-output={path}" for fmt, path in outputs.items()]
     cmd += files_to_scan
@@ -320,7 +320,7 @@ def opengrep_invoke(
     result = ""
     try:
         result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=OPENGREP_TIMEOUT
+            cmd, capture_output=True, text=True, timeout=OPENGREP_TIMEOUT, check=False
         ).stdout
     # Other exceptions will be catched in async_scan()
     except subprocess.TimeoutExpired:
@@ -347,9 +347,7 @@ def load_sast_scan_results(analysis, opengrep_output):
         opengrep_output (str): Opengrep JSON output as string
     """
     # vulns = list()
-    current_app.logger.info(
-        "[Analysis %i] Loading opengrep results in database", analysis.id
-    )
+    current_app.logger.info("[Analysis %i] Loading opengrep results in database", analysis.id)
     if opengrep_output != "":
         json_result = json.loads(opengrep_output)
         if json_result is not None:
@@ -427,13 +425,15 @@ def load_occurence(sast_result):
         Occurence: fully populated occurence
     """
     pattern = (
-        PROJECTS_SRC_PATH + r"[\/]?\d+[\/]" + SNAPSHOTS_FOLDER + r"[\/]\d+[\/]"
-        + EXTRACT_FOLDER_NAME + "[\\/]?"
+        PROJECTS_SRC_PATH
+        + r"[\/]?\d+[\/]"
+        + SNAPSHOTS_FOLDER
+        + r"[\/]\d+[\/]"
+        + EXTRACT_FOLDER_NAME
+        + "[\\/]?"
     )
     clean_path = re.sub(pattern, "", sast_result["path"])
-    occurence = Occurence(
-        file_path=clean_path, match_string=sast_result["extra"]["lines"]
-    )
+    occurence = Occurence(file_path=clean_path, match_string=sast_result["extra"]["lines"])
     occurence.position = Position(
         line_start=sast_result["start"]["line"],
         line_end=sast_result["end"]["line"],
@@ -442,7 +442,7 @@ def load_occurence(sast_result):
     )
     # Handle dataflow in case of taint mode rule
     if "extra" in sast_result and "dataflow_trace" in sast_result["extra"]:
-        occurence.dataflow = list()
+        occurence.dataflow = []
         current_dataflow = sast_result["extra"]["dataflow_trace"]
         # Taint source
         if "taint_source" in current_dataflow:
@@ -501,14 +501,12 @@ def generate_opengrep_options(analysis):
     current_app.logger.info("[Analysis %i] Scan path: %s", analysis.id, scan_path)
     # Define rules path
     project_rules_path = analysis.rules_path
-    current_app.logger.info(
-        "[Analysis %i] Rules path: %s", analysis.id, project_rules_path
-    )
+    current_app.logger.info("[Analysis %i] Rules path: %s", analysis.id, project_rules_path)
     # Consolidate ignore list
     ignore = parse_ignore_list(analysis.ignore_filenames)
     current_app.logger.info("[Analysis %i] Ignore list: %s", analysis.id, str(ignore))
     # Get all files corresponding to target extensions in project's source
-    files_to_scan = list()
+    files_to_scan = []
     for c_rule_pack in analysis.rule_packs:
         for c_language in c_rule_pack.languages:
             # Remove empty elements
@@ -517,9 +515,7 @@ def generate_opengrep_options(analysis):
                 files_to_scan += glob(
                     pathname=os.path.join(scan_path, "**", "*" + c_ext), recursive=True
                 )
-    current_app.logger.info(
-        "[Analysis %i] Found %i files to scan", analysis.id, len(files_to_scan)
-    )
+    current_app.logger.info("[Analysis %i] Found %i files to scan", analysis.id, len(files_to_scan))
     return (files_to_scan, scan_path, project_rules_path, ignore)
 
 
@@ -588,7 +584,7 @@ def vulnerabilities_sorted_by_severity(analysis):
     Returns:
         list: vulnerability objects sorted by severity
     """
-    r_vulns = list()
+    r_vulns = []
     for severity in (
         SEVERITY_CRITICAL,
         SEVERITY_HIGH,
@@ -596,9 +592,7 @@ def vulnerabilities_sorted_by_severity(analysis):
         SEVERITY_LOW,
         SEVERITY_INFO,
     ):
-        r_vulns += [
-            vuln for vuln in analysis.vulnerabilities if vuln.severity == severity
-        ]
+        r_vulns += [vuln for vuln in analysis.vulnerabilities if vuln.severity == severity]
     return r_vulns
 
 
@@ -620,13 +614,9 @@ def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:
     """
     current_app.logger.info("[Analysis %i] Starting SCA scan (depscan)", analysis.id)
     source_path = os.path.abspath(analysis.snapshot.extract_path)
-    current_app.logger.info(
-        "[Analysis %i] Depscan source path: %s", analysis.id, source_path
-    )
+    current_app.logger.info("[Analysis %i] Depscan source path: %s", analysis.id, source_path)
     output_folder = os.path.abspath(analysis.reports_path)
-    current_app.logger.info(
-        "[Analysis %i] Depscan output folder: %s", analysis.id, output_folder
-    )
+    current_app.logger.info("[Analysis %i] Depscan output folder: %s", analysis.id, output_folder)
     # Clean previous depscan results
     delete_sca_files(output_folder)
     env = depscan_environment()
@@ -636,6 +626,7 @@ def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:
     )
     try:
         process = subprocess.run(
+            check=False,
             cwd=source_path,
             timeout=DEPSCAN_TIMEOUT,
             capture_output=True,
@@ -689,7 +680,7 @@ def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:
             "are missing."
         )
     # Return depscan JSON results as a list of dicts
-    result = list()
+    result = []
     for vdr_file in sorted(glob(pathname=os.path.join(output_folder, "*.vdr.json"))):
         with open(vdr_file) as f:
             vdr = json.load(f)
@@ -735,7 +726,7 @@ def delete_sca_files(folder: str) -> None:
                 try:
                     os.unlink(file_path)
                 except Exception as e:
-                    current_app.logger.error("Failed to delete %s: %s" % (file_path, e))
+                    current_app.logger.error(f"Failed to delete {file_path}: {e}")
 
 
 def parse_insights(value: str) -> dict[str, bool]:
@@ -764,10 +755,8 @@ def load_sca_scan_results(analysis: Analysis, dict_sca_results: list[dict]) -> N
         analysis (Analysis): corresponding analysis
         dict_sca_results (list[dict]): depscan VDRs (CycloneDX 1.6 JSON)
     """
-    vuln_deps = list()
-    current_app.logger.info(
-        "[Analysis %i] Loading depscan results in database", analysis.id
-    )
+    vuln_deps = []
+    current_app.logger.info("[Analysis %i] Loading depscan results in database", analysis.id)
     # Prepare regex pattern to remove absolute path from filenames
     pattern = f".*/{re.escape(analysis.snapshot.extract_path)}/"
     for sca_results in dict_sca_results:
@@ -775,9 +764,7 @@ def load_sca_scan_results(analysis: Analysis, dict_sca_results: list[dict]) -> N
         current_app.logger.info(
             "[Analysis %i] Found %i depscan results", analysis.id, len(vulnerabilities)
         )
-        components = {
-            c["bom-ref"]: c for c in sca_results.get("components", []) if "bom-ref" in c
-        }
+        components = {c["bom-ref"]: c for c in sca_results.get("components", []) if "bom-ref" in c}
         for c_vuln in vulnerabilities:
             # Identify the affected dependency from its package URL
             # (eg. pkg:npm/%40babel/core@7.0.0 -> type npm, ref @babel/core, name core)
@@ -847,9 +834,7 @@ def load_sca_scan_results(analysis: Analysis, dict_sca_results: list[dict]) -> N
             # Gets the dependency's sources from the components (properties merged
             # from the SBOM by sca_scan())
             comp_src = ""
-            for c_comp_property in components.get(affects[0].get("ref"), {}).get(
-                "properties", []
-            ):
+            for c_comp_property in components.get(affects[0].get("ref"), {}).get("properties", []):
                 if c_comp_property.get("name") == "SrcFile":
                     new_src = re.sub(pattern, "", c_comp_property["value"])
                     comp_src = f"{comp_src}{new_src},"
@@ -914,8 +899,9 @@ def get_all_dep_keys(analysis):
     keys = list(analysis.vulnerable_dependencies[0].__dict__.keys())
 
     ## Remove bad keys
-    sorted_keys = list(x for x in keys if not x.startswith("_"))
+    sorted_keys = [x for x in keys if not x.startswith("_")]
     return sorted_keys
+
 
 def create_different_dep_dict(deps):
     dep_dict = defaultdict(list)
@@ -924,6 +910,8 @@ def create_different_dep_dict(deps):
         dep_dict[pkg_type].append(dep)
     dep_dict = dict(dep_dict)
     return dep_dict
+
+
 ##
 ## Inspector scan utils
 ##
@@ -966,6 +954,7 @@ def inspector_scan(analysis: Analysis) -> tuple[dict | str, list[str]]:
                 "--output-file-path",
                 output_file,
             ],
+            check=False,
             capture_output=True,
             text=True,
             timeout=APPLICATION_INSPECTOR_TIMEOUT,
@@ -989,8 +978,10 @@ def inspector_scan(analysis: Analysis) -> tuple[dict | str, list[str]]:
         if os.path.exists(output_file):
             os.remove(output_file)
         return "", [
-            f"Inspector (ApplicationInspector): timed out after "
-            f"{APPLICATION_INSPECTOR_TIMEOUT} seconds, {failure}"
+            (
+                f"Inspector (ApplicationInspector): timed out after "
+                f"{APPLICATION_INSPECTOR_TIMEOUT} seconds, {failure}"
+            )
         ]
     if not os.path.exists(output_file):
         current_app.logger.error(
@@ -1021,35 +1012,32 @@ def load_inspector_results(analysis, inspector_result):
         inspector_result (str): Application Inspector JSON output
         Analysis (Analysis): Corresponding analysis
     """
-    current_app.logger.info(
-        "[Analysis %i] Loading AppInspector results in database", analysis.id
-    )
-    match = list()
+    current_app.logger.info("[Analysis %i] Loading AppInspector results in database", analysis.id)
+    match = []
     # create a new app inspector
     analysis.appinspector = AppInspector()
-    if inspector_result != "":
-        if "metaData" in inspector_result:
-            data = inspector_result["metaData"]
-            if "detailedMatchList" in data:
-                detailed = data["detailedMatchList"]
-                current_app.logger.info(
-                    "[Analysis %i] Found %i AppInspector results",
-                    analysis.id,
-                    len(detailed),
-                )
-                # we go through the dictionary again and again
-                for data_in_detailed in detailed:
-                    title = data_in_detailed["ruleName"]
-                    e_match = [m for m in match if m.title == title]
-                    if len(e_match) == 0:
-                        # Creation of a match and an associated tag
-                        n_match = load_match(title, data_in_detailed)
-                        n_match.tag.append(load_tags(data_in_detailed))
-                        match.append(n_match)
-                    else:
-                        e_matchs = e_match[0]
-                        e_matchs.tag.append(load_tags(data_in_detailed))
-                        analysis.appinspector.match = match
+    if inspector_result != "" and "metaData" in inspector_result:
+        data = inspector_result["metaData"]
+        if "detailedMatchList" in data:
+            detailed = data["detailedMatchList"]
+            current_app.logger.info(
+                "[Analysis %i] Found %i AppInspector results",
+                analysis.id,
+                len(detailed),
+            )
+            # we go through the dictionary again and again
+            for data_in_detailed in detailed:
+                title = data_in_detailed["ruleName"]
+                e_match = [m for m in match if m.title == title]
+                if len(e_match) == 0:
+                    # Creation of a match and an associated tag
+                    n_match = load_match(title, data_in_detailed)
+                    n_match.tag.append(load_tags(data_in_detailed))
+                    match.append(n_match)
+                else:
+                    e_matchs = e_match[0]
+                    e_matchs.tag.append(load_tags(data_in_detailed))
+                    analysis.appinspector.match = match
 
 
 def load_match(title, detailed):
@@ -1110,9 +1098,7 @@ def analysis_log_to_file(analysis):
     # Add a new handler to write in the current analysis local logs
     os.makedirs(analysis.path, exist_ok=True)
     handler = logging.FileHandler(os.path.abspath(analysis.log_path))
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    )
+    formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     handler.setFormatter(formatter)
     current_app.logger.addHandler(handler)
 
@@ -1122,7 +1108,9 @@ def progress(analysis, progress):
     analysis.progress_updated_on = datetime.now()
     db.session.commit()
 
+
 # Export MD Functions
+
 
 def sort_md_options(md_options):
 
@@ -1144,7 +1132,6 @@ def sort_md_options(md_options):
         sorted_options.append("cvss_score")
         md_options.remove("cvss_score")
 
-    for option in md_options:
-        sorted_options.append(option)
+    sorted_options.extend(md_options)
 
     return sorted_options

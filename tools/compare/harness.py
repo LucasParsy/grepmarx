@@ -16,6 +16,7 @@ Environment: DATABASE_URL (required), EAGER=0 to use a real celery worker (start
 run_pg.sh) instead of eager tasks, GIT_TEST=1 to also clone a public git repository,
 KEEP_DATA=1 to skip the final cleanup (the project stays, for tools/ui-check).
 """
+
 import io
 import json
 import os
@@ -26,7 +27,8 @@ import zipfile
 
 warnings.simplefilter("default")
 sys.path.insert(0, os.getcwd())
-from normalize import normalized  # noqa: E402  (next to this script)
+from normalize import normalized
+
 OUT = sys.argv[1]
 os.makedirs(OUT, exist_ok=True)
 RAW = OUT + "-raw"
@@ -37,14 +39,16 @@ RULE_YAML_WRITER = None
 
 zbuf = io.BytesIO()
 with zipfile.ZipFile(zbuf, "w") as z:
-    z.writestr("src/app.py", "import os\n\ndef run(x):\n    return eval(x)\n\nprint(run(input()))\n")
+    z.writestr(
+        "src/app.py", "import os\n\ndef run(x):\n    return eval(x)\n\nprint(run(input()))\n"
+    )
     z.writestr("src/lib.py", "# -*- coding: latin-1 -*-\nNAME = 'caf\xe9'\n".encode("latin-1"))
     z.writestr("requirements.txt", "flask==0.12\n")
     z.writestr("test/skip.py", "eval('1')\n")
 ZIP = zbuf.getvalue()
 
-from run import app  # noqa: E402
-from app import celery, db  # noqa: E402
+from app import celery, db
+from run import app
 
 # Build the schema with the migrations, unless the compared revision's create_app() already
 # created it (older revisions call db.create_all()).
@@ -63,10 +67,19 @@ celery.conf.task_eager_propagates = EAGER
 
 c = app.test_client()
 log = []
+
+
 def save(name, method, url, r):
     ct = r.headers.get("Content-Type", "")
-    entry = {"name": name, "method": method, "url": url, "status": r.status_code,
-             "location": r.headers.get("Location"), "ct": ct.split(";")[0], "len": len(r.data)}
+    entry = {
+        "name": name,
+        "method": method,
+        "url": url,
+        "status": r.status_code,
+        "location": r.headers.get("Location"),
+        "ct": ct.split(";")[0],
+        "len": len(r.data),
+    }
     log.append(entry)
     base = f"{len(log):03d}_{name}"
     # raw response, for inspection; out/ holds the normalized version that gets compared
@@ -107,8 +120,18 @@ PWD = "Passw0rd-123"
 def first_run():
     get("root", "/")
     get("welcome", "/welcome")
-    post("welcome_post", "/welcome", {"username": "admin", "first_name": "Admin", "last_name": "User",
-                                      "email": "admin@example.com", "password": PWD, "password_confirm": PWD})
+    post(
+        "welcome_post",
+        "/welcome",
+        {
+            "username": "admin",
+            "first_name": "Admin",
+            "last_name": "User",
+            "email": "admin@example.com",
+            "password": PWD,
+            "password_confirm": PWD,
+        },
+    )
     get("root2", "/")
     get("login_page", "/login")
     post("login_bad", "/login", {"login": "1", "username": "admin", "password": "nope"})
@@ -116,12 +139,24 @@ def first_run():
 
 
 def pages():
-    for n, u in [("dashboard", "/dashboard"), ("projects", "/projects"), ("rules", "/rules"),
-                 ("packs", "/rules/packs"), ("repos", "/repos"), ("users", "/users"),
-                 ("teams", "/teams_setting"), ("user_edit", "/user_edit"), ("ldap", "/ldap/configuration"),
-                 ("rules_add", "/rules/add"), ("packs_create", "/rules/packs/create"),
-                 ("users_add", "/users/add"), ("repos_add", "/repos/add"), ("team_add", "/teams_setting/add"),
-                 ("theme", "/switch-theme"), ("static_css", "/static/assets/css/adminlte.min.css")]:
+    for n, u in [
+        ("dashboard", "/dashboard"),
+        ("projects", "/projects"),
+        ("rules", "/rules"),
+        ("packs", "/rules/packs"),
+        ("repos", "/repos"),
+        ("users", "/users"),
+        ("teams", "/teams_setting"),
+        ("user_edit", "/user_edit"),
+        ("ldap", "/ldap/configuration"),
+        ("rules_add", "/rules/add"),
+        ("packs_create", "/rules/packs/create"),
+        ("users_add", "/users/add"),
+        ("repos_add", "/repos/add"),
+        ("team_add", "/teams_setting/add"),
+        ("theme", "/switch-theme"),
+        ("static_css", "/static/assets/css/adminlte.min.css"),
+    ]:
         get(n, u)
 
 
@@ -145,33 +180,71 @@ def rules():
     get("rules_sync", "/rules/sync")
     get("rules_sync_ok", "/rules/sync_success", follow_redirects=True)
     from app.rules.models import Rule, SupportedLanguage
+
     with app.app_context():
         rule_ids = [r.id for r in Rule.query.all()]
         py = SupportedLanguage.query.filter_by(name="Python").first().id
     print("rules in db:", rule_ids)
     get("rule_details", f"/rules/details/{rule_ids[0]}")
-    post("pack_create_invalid", "/rules/packs/create", {"save-rule-pack": "1", "name": "", "rules": ""})
-    post("pack_create", "/rules/packs/create", {"save-rule-pack": "1", "id": "", "name": "pack1", "description": "d",
-                                                 "languages": [str(py)], "rules": ",".join(map(str, rule_ids))})
+    post(
+        "pack_create_invalid",
+        "/rules/packs/create",
+        {"save-rule-pack": "1", "name": "", "rules": ""},
+    )
+    post(
+        "pack_create",
+        "/rules/packs/create",
+        {
+            "save-rule-pack": "1",
+            "id": "",
+            "name": "pack1",
+            "description": "d",
+            "languages": [str(py)],
+            "rules": ",".join(map(str, rule_ids)),
+        },
+    )
     get("packs2", "/rules/packs")
     get("pack_edit", "/rules/packs/edit/1")
-    post("rules_add_post", "/rules/add", {"name": "my rule", "rule": "rules:\n  - id: my-rule\n    languages: [python]\n    message: m\n    severity: INFO\n    pattern: exec(...)\n"})
+    post(
+        "rules_add_post",
+        "/rules/add",
+        {
+            "name": "my rule",
+            "rule": "rules:\n  - id: my-rule\n    languages: [python]\n    message: m\n    severity: INFO\n    pattern: exec(...)\n",
+        },
+    )
     get("rules2", "/rules")
 
 
 def project_and_scan():
     post("project_create_invalid", "/projects/create", {"name": "", "team": "Global"})
-    r = post("project_create", "/projects/create", {"name": "proj1", "team": "Global",
-                                                     "source_archive": (io.BytesIO(ZIP), "proj1.zip")},
-             content_type="multipart/form-data")
+    r = post(
+        "project_create",
+        "/projects/create",
+        {"name": "proj1", "team": "Global", "source_archive": (io.BytesIO(ZIP), "proj1.zip")},
+        content_type="multipart/form-data",
+    )
     pid = r.get_data(as_text=True)
     get("scans_new", f"/analysis/scans/new/{pid}")
-    post("scan_invalid", "/analysis/scans/launch", {"project_id": pid, "scans": ["SAST"], "rule_packs": []})
-    post("scan_launch", "/analysis/scans/launch",
-         {"project_id": pid, "rule_packs": ["1"], "scans": ["SAST", "Appinspector"],
-          "exports": ["SARIF", "TEXT"], "ignore_filenames": "/test/\n.min.js"})
+    post(
+        "scan_invalid",
+        "/analysis/scans/launch",
+        {"project_id": pid, "scans": ["SAST"], "rule_packs": []},
+    )
+    post(
+        "scan_launch",
+        "/analysis/scans/launch",
+        {
+            "project_id": pid,
+            "rule_packs": ["1"],
+            "scans": ["SAST", "Appinspector"],
+            "exports": ["SARIF", "TEXT"],
+            "ignore_filenames": "/test/\n.min.js",
+        },
+    )
     if not EAGER:
         import time
+
         for _ in range(120):
             st = c.get(f"/projects/{pid}/status").get_data(as_text=True)
             if st != "2":  # 2 = STATUS_ANALYZING
@@ -181,10 +254,20 @@ def project_and_scan():
     get("project_dash", f"/projects/{pid}")
     get("project_status", f"/projects/{pid}/status")
     get("project_progress", f"/projects/{pid}/progress")
-    from app.analysis.models import Analysis, AppInspector, InspectorTag, Match, Occurence, Vulnerability
+    from app.analysis.models import (
+        Analysis,
+        AppInspector,
+        InspectorTag,
+        Match,
+        Occurence,
+        Vulnerability,
+    )
+
     with app.app_context():
         an = Analysis.query.first()
-        print("analysis:", an.id, "project status/err:", an.project.status, an.project.error_message)
+        print(
+            "analysis:", an.id, "project status/err:", an.project.status, an.project.error_message
+        )
         vulns = [(v.id, v.title, [o.id for o in v.occurences]) for v in Vulnerability.query.all()]
         print("vulns:", vulns)
         occ_files = sorted(o.file_path for o in Occurence.query.all())
@@ -194,7 +277,14 @@ def project_and_scan():
         tag = InspectorTag.query.first()
         match = Match.query.first()
         tag_id, match_id = (tag.id if tag else None), (match.id if match else None)
-        print("appinspector:", ai_id, "tags:", InspectorTag.query.count(), "matches:", Match.query.count())
+        print(
+            "appinspector:",
+            ai_id,
+            "tags:",
+            InspectorTag.query.count(),
+            "matches:",
+            Match.query.count(),
+        )
         aid = an.id
     get("workbench", f"/analysis/workbench/{aid}")
     for vid, _, occs in vulns:
@@ -203,7 +293,10 @@ def project_and_scan():
         for oid in occs:
             get(f"codeview_{oid}", f"/analysis/codeview/{oid}")
             get(f"occ_details_{oid}", f"/analysis/occurence_details/{oid}")
-            get(f"save_status_{oid}", f"/analysis/occurences_table/{oid}/save_status?vulnerabilityId={vid}&status=1")
+            get(
+                f"save_status_{oid}",
+                f"/analysis/occurences_table/{oid}/save_status?vulnerabilityId={vid}&status=1",
+            )
     if ai_id:
         get("inspector", f"/analysis/inspector/{ai_id}")
     if tag_id:
@@ -212,7 +305,11 @@ def project_and_scan():
         get("inspector_occ", f"/analysis/inspector/occurence/{match_id}")
     get("dependencies", f"/analysis/dependencies/{aid}")
     get("dep_csv", f"/analysis/{aid}/dependencies/export/csv")
-    post("dep_md", f"/analysis/{aid}/dependencies/export/md", {"analysis_id": str(aid), "dependency_column": []})
+    post(
+        "dep_md",
+        f"/analysis/{aid}/dependencies/export/md",
+        {"analysis_id": str(aid), "dependency_column": []},
+    )
     get("xls", f"/projects/xls_export/{pid}")
     get("sarif", f"/projects/{pid}/download_sarif_export")
     get("sources", f"/projects/{pid}/download_sources")
@@ -222,36 +319,82 @@ def project_and_scan():
     # Reports folder: per analysis (data/projects/<p>/snapshots/<s>/analyses/<a>/reports), or
     # per project (data/projects/<p>/reports) in older revisions
     import glob
-    reports_dir = (glob.glob(f"data/projects/{pid}/snapshots/*/analyses/*/reports")
-                   or [f"data/projects/{pid}/reports"])[0]
+
+    reports_dir = (
+        glob.glob(f"data/projects/{pid}/snapshots/*/analyses/*/reports")
+        or [f"data/projects/{pid}/reports"]
+    )[0]
     reports = sorted(os.listdir(reports_dir))
     print("reports:", reports)
     log.append({"name": "reports", "files": reports})
 
 
 def admin():
-    post("users_add_post", "/users/add", {"save-user": "1", "id": "", "username": "bob", "first_name": "Bob", "last_name": "B",
-                                          "email": "bob@example.com", "password": PWD, "password_confirm": PWD, "role": "0"})
+    post(
+        "users_add_post",
+        "/users/add",
+        {
+            "save-user": "1",
+            "id": "",
+            "username": "bob",
+            "first_name": "Bob",
+            "last_name": "B",
+            "email": "bob@example.com",
+            "password": PWD,
+            "password_confirm": PWD,
+            "role": "0",
+        },
+    )
     get("users2", "/users")
     get("users_edit", "/users/edit/2")
-    post("team_add_post", "/teams_setting/add", {"name": "team1", "members": ["1", "2"], "projects": ["1"]})
+    post(
+        "team_add_post",
+        "/teams_setting/add",
+        {"name": "team1", "members": ["1", "2"], "projects": ["1"]},
+    )
     get("teams2", "/teams_setting")
     get("team_edit", "/teams_setting/edit/2")
     if os.environ.get("GIT_TEST") == "1":
-        post("repo_add", "/repos/add", {"save-repo": "1", "id": "", "name": "hello", "description": "d",
-                                        "uri": "https://github.com/octocat/Hello-World.git"})
-        print("cloned files:", sorted(os.listdir("data/rules/hello")) if os.path.isdir("data/rules/hello") else None)
+        post(
+            "repo_add",
+            "/repos/add",
+            {
+                "save-repo": "1",
+                "id": "",
+                "name": "hello",
+                "description": "d",
+                "uri": "https://github.com/octocat/Hello-World.git",
+            },
+        )
+        print(
+            "cloned files:",
+            sorted(os.listdir("data/rules/hello")) if os.path.isdir("data/rules/hello") else None,
+        )
         get("repos_list2", "/repos")
         get("repo_pull", "/repos/pull/1")
         get("repo_edit", "/repos/edit/1")
         get("repo_remove", "/repos/remove/1")
         print("after remove:", os.path.isdir("data/rules/hello"))
     post("repo_add_invalid", "/repos/add", {"save-repo": "1", "id": "", "name": "", "uri": ""})
-    post("ldap_post", "/ldap/configuration", {
-        "save-ldap-config": "1", "ldap_activated": "y", "server_host": "127.0.0.1", "server_port": "1",
-        "bind_dn": "cn=admin,dc=example,dc=org", "bind_password": "x", "base_dn": "dc=example,dc=org",
-        "users_dn": "ou=users", "groups_dn": "ou=groups", "user_rdn_attr": "uid", "user_login_attr": "uid",
-        "user_object_filter": "(objectclass=person)", "group_object_filter": "(objectclass=group)"})
+    post(
+        "ldap_post",
+        "/ldap/configuration",
+        {
+            "save-ldap-config": "1",
+            "ldap_activated": "y",
+            "server_host": "127.0.0.1",
+            "server_port": "1",
+            "bind_dn": "cn=admin,dc=example,dc=org",
+            "bind_password": "x",
+            "base_dn": "dc=example,dc=org",
+            "users_dn": "ou=users",
+            "groups_dn": "ou=groups",
+            "user_rdn_attr": "uid",
+            "user_login_attr": "uid",
+            "user_object_filter": "(objectclass=person)",
+            "group_object_filter": "(objectclass=group)",
+        },
+    )
     get("ldap2", "/ldap/configuration")
 
 
@@ -276,5 +419,10 @@ for s in steps:
 
 with open(OUT + "-log.json", "w") as fh:  # outside out/: holds sizes, not compared
     json.dump(log, fh, indent=1)
-print("DONE", sum(1 for e in log if e.get("status", 0) >= 500), "x 5xx,",
-      sum(1 for e in log if "exception" in e), "exceptions")
+print(
+    "DONE",
+    sum(1 for e in log if e.get("status", 0) >= 500),
+    "x 5xx,",
+    sum(1 for e in log if "exception" in e),
+    "exceptions",
+)

@@ -1,8 +1,8 @@
 """Rules: sync from the rules folder, rule packs, local rules."""
+
 from __future__ import annotations
 
 import pytest
-
 from sample_data import SAMPLE_RULE_ID
 
 
@@ -85,13 +85,27 @@ def test_add_local_rule(client, workdir, db_context) -> None:
         ("broken yaml", "rules:\n  - id: [unclosed\n", "Invalid YAML"),
         ("no rules", "foo: bar\n", "list with at least one rule found"),
         ("empty", "# only a comment\n", "list with at least one rule found"),
-        ("no message", "rules:\n  - id: no-message\n    languages: [python]\n    severity: INFO\n"
-         "    pattern: exec(...)\n", "Missing required field message"),
-        ("bad pattern", "rules:\n  - id: bad-pattern\n    languages: [python]\n    message: m\n"
-         "    severity: INFO\n    pattern: exec((\n", "Rule parse error: Invalid pattern for Python"),
+        (
+            "no message",
+            (
+                "rules:\n  - id: no-message\n    languages: [python]\n    severity: INFO\n"
+                "    pattern: exec(...)\n"
+            ),
+            "Missing required field message",
+        ),
+        (
+            "bad pattern",
+            (
+                "rules:\n  - id: bad-pattern\n    languages: [python]\n    message: m\n"
+                "    severity: INFO\n    pattern: exec((\n"
+            ),
+            "Rule parse error: Invalid pattern for Python",
+        ),
     ],
 )
-def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: str, problem: str) -> None:
+def test_add_invalid_local_rule(
+    client, workdir, db_context, name: str, code: str, problem: str
+) -> None:
     """An invalid rule (checked by opengrep --validate) is refused with opengrep's message,
     and its file is not kept."""
     if not opengrep_runs():
@@ -102,7 +116,9 @@ def test_add_invalid_local_rule(client, workdir, db_context, name: str, code: st
     assert response.status_code == 200
     assert "The rule was not added" in response.get_data(as_text=True)
     assert problem in response.get_data(as_text=True)  # warning toast (JSON-escaped quotes)
-    assert not (workdir / "data" / "rules" / "local_rules" / f"{name.replace(' ', '_')}.yml").exists()
+    assert not (
+        workdir / "data" / "rules" / "local_rules" / f"{name.replace(' ', '_')}.yml"
+    ).exists()
     with db_context():
         assert Rule.query.filter(Rule.title.in_(["no-message", "bad-pattern"])).count() == 0
 
@@ -132,13 +148,17 @@ def test_sync_file_with_several_rules(client, workdir, db_context) -> None:
     rule_file.write_text(MULTI_RULES)
     assert client.get("/rules/sync").status_code == 200
     with db_context():
-        rules = {r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")}
+        rules = {
+            r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")
+        }
     assert set(rules) == {"multi-exec", "multi-compile"}
 
     rule_file.write_text(MULTI_RULES.split("  - id: multi-compile")[0])
     assert client.get("/rules/sync").status_code == 200
     with db_context():
-        after = {r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")}
+        after = {
+            r.title: r.id for r in Rule.query.filter_by(file_path="local_rules/python/multi.yaml")
+        }
     assert after == {"multi-exec": rules["multi-exec"]}
 
 
@@ -225,10 +245,13 @@ def test_add_local_rule_refuses_existing_name_or_id(client, workdir, db_context)
     id alone)."""
     from app.rules.models import Rule
 
-    rule = ("rules:\n  - id: dup-rule\n    languages: [python]\n    message: m\n"
-            "    severity: INFO\n    pattern: exec(...)\n")
-    add = lambda name, code: client.post(  # noqa: E731
-        "/rules/add", data={"save-local-rule": "1", "name": name, "rule": code})
+    rule = (
+        "rules:\n  - id: dup-rule\n    languages: [python]\n    message: m\n"
+        "    severity: INFO\n    pattern: exec(...)\n"
+    )
+    add = lambda name, code: client.post(
+        "/rules/add", data={"save-local-rule": "1", "name": name, "rule": code}
+    )
     assert "successfully added" in add("Dup Rule", rule).get_data(as_text=True)
     rule_file = workdir / "data" / "rules" / "local_rules" / "dup_rule.yml"
     original = rule_file.read_text()

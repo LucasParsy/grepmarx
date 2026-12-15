@@ -4,8 +4,7 @@ Copyright (c) 2021 - present Orange Cyberdefense
 
 import json
 
-from flask import (current_app, flash, redirect, render_template, request,
-                   url_for)
+from flask import current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.orm.exc import NoResultFound
 
@@ -15,11 +14,11 @@ from app.administration.forms import LdapForm, RepositoryForm, UserForm
 from app.administration.models import LdapConfiguration
 from app.administration.util import validate_ldap_form, validate_user_form
 from app.base import util
-from app.base.models import User, Team
-from app.constants import ROLE_USER, ROLE_ADMIN
+from app.base.models import Team, User
+from app.constants import ROLE_ADMIN, ROLE_USER
+from app.projects.models import Project
 from app.rules.models import RuleRepository
 from app.rules.util import clone_rule_repo, pull_rule_repo, remove_rule_repo
-from app.projects.models import Project
 
 
 @blueprint.route("/users")
@@ -28,9 +27,7 @@ def users_list():
     admin = util.is_admin(current_user.role)
     if admin:
         users = User.query.all()
-        return render_template(
-            "users_list.html", users=users, user=current_user, segment="users"
-        )
+        return render_template("users_list.html", users=users, user=current_user, segment="users")
     else:
         return render_template("403.html"), 403
 
@@ -199,7 +196,7 @@ def users_remove(user_id):
         flash("User successfully deleted", "success")
         if role_admin:
             return redirect(url_for("administration_blueprint.users_list"))
-        else :
+        else:
             return redirect(url_for("base_blueprint.login"))
     else:
         return render_template("403.html"), 403
@@ -291,6 +288,7 @@ def repos_list():
     else:
         return render_template("403.html"), 403
 
+
 @blueprint.route("/repos/add", methods=["GET", "POST"])
 @login_required
 def repos_add():
@@ -302,10 +300,7 @@ def repos_add():
             # Form is valid
             if repo_form.validate_on_submit():
                 # Repo name should be unique
-                if (
-                    RuleRepository.query.filter_by(name=repo_form.name.data).first()
-                    is not None
-                ):
+                if RuleRepository.query.filter_by(name=repo_form.name.data).first() is not None:
                     flash("Name is already registered for another repository", "error")
                     return render_template(
                         "repos_edit.html",
@@ -356,6 +351,7 @@ def repos_add():
     else:
         return render_template("403.html"), 403
 
+
 @blueprint.route("/repos/edit/<repo_id>", methods=["GET", "POST"])
 @login_required
 def repos_edit(repo_id):
@@ -398,6 +394,7 @@ def repos_edit(repo_id):
     else:
         return render_template("403.html"), 403
 
+
 @blueprint.route("/repos/remove/<repo_id>")
 @login_required
 def repos_remove(repo_id):
@@ -410,6 +407,7 @@ def repos_remove(repo_id):
         return redirect(url_for("administration_blueprint.repos_list"))
     else:
         return render_template("403.html"), 403
+
 
 @blueprint.route("/repos/pull/<repo_id>")
 @login_required

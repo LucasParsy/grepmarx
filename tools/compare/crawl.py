@@ -14,6 +14,7 @@ Output: one normalized file per URL in <out_dir>, and <out_dir>/index.json mappi
 URL to its status and file. Environment: DATABASE_URL (required), CRAWL_MAX_PAGES
 (default 400).
 """
+
 import html
 import json
 import os
@@ -24,7 +25,7 @@ from collections import deque
 
 warnings.simplefilter("default")
 sys.path.insert(0, os.getcwd())
-from normalize import normalized  # noqa: E402  (next to this script)
+from normalize import normalized
 
 OUT = sys.argv[1]
 os.makedirs(OUT, exist_ok=True)
@@ -42,13 +43,13 @@ JS_LINKS = {
     "ajaxInspExcerpt": "/analysis/inspector/excerpt/",
     "ajaxInspDetails": "/analysis/inspector/occurence/",
 }
-JS_CALL = re.compile(
-    r"\b(" + "|".join(JS_LINKS) + r")\((?:[^(),]*,\s*)?['\"]?(\d+)['\"]?\s*\)"
-)
+JS_CALL = re.compile(r"\b(" + "|".join(JS_LINKS) + r")\((?:[^(),]*,\s*)?['\"]?(\d+)['\"]?\s*\)")
 # GET routes with side effects
-DENY = re.compile(r"/(remove|stop|pull|approve|sync|logout|switch-theme|delete)(/|$|\?)|save_status")
+DENY = re.compile(
+    r"/(remove|stop|pull|approve|sync|logout|switch-theme|delete)(/|$|\?)|save_status"
+)
 
-from run import app  # noqa: E402
+from run import app
 
 app.config["TESTING"] = False
 app.config["PROPAGATE_EXCEPTIONS"] = False  # a crash gives a 500, the crawl goes on

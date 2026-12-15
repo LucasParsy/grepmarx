@@ -22,6 +22,7 @@ The temporary directory is removed after a successful run and kept after a failu
 Everything is configured in ``pytest_configure``, before any ``app`` module is
 imported: ``app.config`` and ``app.constants`` read the environment at import time.
 """
+
 from __future__ import annotations
 
 import io
@@ -34,7 +35,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-
 from sample_data import (
     ADMIN_PASSWORD,
     ADMIN_USERNAME,

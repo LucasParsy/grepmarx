@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
@@ -19,8 +18,7 @@ def db_engine_with_driver(engine: str) -> str:
     return "postgresql+psycopg2" if engine == "postgresql" else engine
 
 
-class Config(object):
-
+class Config:
     SECRET_KEY = config("SECRET_KEY")
 
     # Celery

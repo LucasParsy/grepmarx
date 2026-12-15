@@ -1,10 +1,9 @@
-# -*- encoding: utf-8 -*-
 """
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
 from flask_wtf import FlaskForm
-from wtforms import SelectMultipleField, TextAreaField, widgets, SubmitField
+from wtforms import SelectMultipleField, TextAreaField, widgets
 from wtforms.fields.simple import HiddenField
 from wtforms.validators import DataRequired
 
@@ -17,16 +16,13 @@ class MultiCheckboxField(SelectMultipleField):
 
 
 class ScanForm(FlaskForm):
-    project_id = HiddenField(
-        "Project id", id="scan-project-id", validators=[DataRequired()]
-    )
+    project_id = HiddenField("Project id", id="scan-project-id", validators=[DataRequired()])
     ignore_filenames = TextAreaField("Ignore files", id="scan-ignore-files", default=IGNORE_LIST)
     rule_packs = MultiCheckboxField("Rule packs", coerce=int)
     scans = MultiCheckboxField("Scans", id="scans")
     exports = MultiCheckboxField("Exports", id="exports")
 
+
 class MarkdownDependenciesForm(FlaskForm):
-    analysis_id = HiddenField(
-        "Analysis id", id="analysis-id", validators=[DataRequired()]
-    )
+    analysis_id = HiddenField("Analysis id", id="analysis-id", validators=[DataRequired()])
     dependency_column = SelectMultipleField("Dependency", id="dependency")

@@ -3,6 +3,7 @@
 The scan runs once for the session (``scanned_project`` fixture), with the real
 opengrep and ApplicationInspector binaries; these tests are skipped when they can't run.
 """
+
 from __future__ import annotations
 
 import io
@@ -14,7 +15,6 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
-
 from sample_data import SAMPLE_PROJECT_FILES, SAMPLE_RULE_ID, SCAN_IGNORE_LIST
 
 
@@ -64,9 +64,9 @@ def test_project_upload_extracts_sources(create_project, workdir, db_context) ->
     assert snapshot_path == Path("data/projects", str(project_id), "snapshots", str(snapshot.id))
     assert (workdir / snapshot_path / snapshot.archive_filename).is_file()
     extract = workdir / snapshot_path / "extract"
-    assert sorted(
-        str(p.relative_to(extract)) for p in extract.rglob("*") if p.is_file()
-    ) == sorted(SAMPLE_PROJECT_FILES)
+    assert sorted(str(p.relative_to(extract)) for p in extract.rglob("*") if p.is_file()) == sorted(
+        SAMPLE_PROJECT_FILES
+    )
 
 
 def test_unscanned_project_pages(client, create_project) -> None:
@@ -120,8 +120,9 @@ def test_scan_refused_while_analyzing(client, rule_pack_id, create_project, db_c
         assert len(db.session.get(Project, project_id).latest_snapshot.analyses) == 1
 
 
-def test_missing_rule_file_fails_the_scan(client, rule_pack_id, create_project, db_context,
-                                          monkeypatch, tmp_path) -> None:
+def test_missing_rule_file_fails_the_scan(
+    client, rule_pack_id, create_project, db_context, monkeypatch, tmp_path
+) -> None:
     """The worker copies the rules: a missing rule file ends the analysis in error, with a hint."""
     from app import db
     from app.constants import STATUS_ERROR
@@ -215,8 +216,9 @@ def test_occurence_views(client, vulnerability) -> None:
 
 
 @pytest.mark.parametrize("file_path", ["../extract_x/secret.txt", "../../../../etc/hostname"])
-def test_codeview_refuses_files_outside_extract(client, vulnerability, scanned_project, db_context,
-                                                file_path: str) -> None:
+def test_codeview_refuses_files_outside_extract(
+    client, vulnerability, scanned_project, db_context, file_path: str
+) -> None:
     """An occurence path pointing outside the project's extract folder is refused (403),
     including a sibling folder whose name starts with "extract"."""
     from app import db
@@ -238,7 +240,9 @@ def test_codeview_refuses_files_outside_extract(client, vulnerability, scanned_p
         assert "secret" not in response.get_data(as_text=True)
     finally:
         with db_context():
-            db.session.get(Occurence, occurence_id).file_path = vulnerability["occurences"][0]["file_path"]
+            db.session.get(Occurence, occurence_id).file_path = vulnerability["occurences"][0][
+                "file_path"
+            ]
             db.session.commit()
 
 
@@ -282,21 +286,27 @@ def test_dependencies_pages(client, scanned_project) -> None:
     assert response.status_code == 200
 
 
-def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, workdir, db_context,
-                                      monkeypatch) -> None:
+def test_opengrep_timeout_is_reported(
+    client, rule_pack_id, create_project, workdir, db_context, monkeypatch
+) -> None:
     """A timed-out opengrep run (one file per run here) drops its files' findings: the scan
     still finishes, but with a warning shown in the projects list and on the dashboard,
     and without the killed run's reports. A clean rescan clears the warning."""
     if not os.access(__import__("app.constants").constants.OPENGREP, os.X_OK):
         pytest.skip("opengrep not runnable")
-    import app.analysis.util as util
     from app import db
+    from app.analysis import util
     from app.analysis.models import Vulnerability
     from app.projects.models import Project
 
     project_id = create_project("timeout")
-    launch = {"project_id": str(project_id), "rule_packs": [str(rule_pack_id)], "scans": ["SAST"],
-              "exports": ["SARIF"], "ignore_filenames": SCAN_IGNORE_LIST}
+    launch = {
+        "project_id": str(project_id),
+        "rule_packs": [str(rule_pack_id)],
+        "scans": ["SAST"],
+        "exports": ["SARIF"],
+        "ignore_filenames": SCAN_IGNORE_LIST,
+    }
     real_run = subprocess.run
 
     def run(cmd, *args, **kwargs):
@@ -334,25 +344,48 @@ def test_opengrep_timeout_is_reported(client, rule_pack_id, create_project, work
         assert Vulnerability.query.filter_by(analysis_id=project.latest_analysis.id).count() == 1
         # A rescan of the snapshot adds an analysis, the previous one is kept
         assert len(project.latest_snapshot.analyses) == 2
-    assert "The last scan is incomplete" not in client.get(f"/projects/{project_id}").get_data(as_text=True)
+    assert "The last scan is incomplete" not in client.get(f"/projects/{project_id}").get_data(
+        as_text=True
+    )
 
 
 @pytest.mark.parametrize(
     "mode, expected",
     [
-        ("exit", ["SCA (depscan): exited with code 2",
-                  "Inspector (ApplicationInspector): no report was written"]),
-        ("timeout", ["SCA (depscan): timed out after", "Inspector (ApplicationInspector): timed out after"]),
-        ("garbage", ["SCA (depscan): no SBOM was generated",
-                     "Inspector (ApplicationInspector): the report is unreadable"]),
+        (
+            "exit",
+            [
+                "SCA (depscan): exited with code 2",
+                "Inspector (ApplicationInspector): no report was written",
+            ],
+        ),
+        (
+            "timeout",
+            ["SCA (depscan): timed out after", "Inspector (ApplicationInspector): timed out after"],
+        ),
+        (
+            "garbage",
+            [
+                "SCA (depscan): no SBOM was generated",
+                "Inspector (ApplicationInspector): the report is unreadable",
+            ],
+        ),
     ],
 )
-def test_scanner_failures_are_reported(client, rule_pack_id, create_project, workdir, db_context,
-                                       monkeypatch, mode: str, expected: list[str]) -> None:
+def test_scanner_failures_are_reported(
+    client,
+    rule_pack_id,
+    create_project,
+    workdir,
+    db_context,
+    monkeypatch,
+    mode: str,
+    expected: list[str],
+) -> None:
     """depscan / ApplicationInspector failures (fake runs) don't fail the scan, but are shown
     as warnings; a truncated AppInspector report is deleted."""
-    import app.analysis.util as util
     from app import db
+    from app.analysis import util
     from app.projects.models import Project
 
     project_id = create_project(f"failure-{mode}")
@@ -370,9 +403,14 @@ def test_scanner_failures_are_reported(client, rule_pack_id, create_project, wor
         return subprocess.CompletedProcess(cmd, 2 if mode == "exit" else 0, "", "boom")
 
     monkeypatch.setattr(subprocess, "run", run)
-    response = client.post("/analysis/scans/launch", data={
-        "project_id": str(project_id), "rule_packs": [str(rule_pack_id)],
-        "scans": ["SCA", "Appinspector"]})
+    response = client.post(
+        "/analysis/scans/launch",
+        data={
+            "project_id": str(project_id),
+            "rule_packs": [str(rule_pack_id)],
+            "scans": ["SCA", "Appinspector"],
+        },
+    )
     assert response.status_code == 302
     with db_context():
         project = db.session.get(Project, project_id)
@@ -383,7 +421,9 @@ def test_scanner_failures_are_reported(client, rule_pack_id, create_project, wor
         reports = workdir / project.latest_analysis.reports_path
     if mode == "timeout":
         assert not (reports / "inspector_report.json").exists()  # truncated report deleted
-    assert "The last scan is incomplete" in client.get(f"/projects/{project_id}").get_data(as_text=True)
+    assert "The last scan is incomplete" in client.get(f"/projects/{project_id}").get_data(
+        as_text=True
+    )
 
 
 # --- exports ------------------------------------------------------------------

@@ -3,6 +3,7 @@
 The session database is created by ``flask db upgrade`` (see conftest), so the whole suite
 already runs on a migrated schema; these tests check that nothing is missing from it.
 """
+
 from __future__ import annotations
 
 from alembic.autogenerate import compare_metadata

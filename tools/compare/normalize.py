@@ -3,6 +3,7 @@
 Dates, CSRF tokens and hashes vary between two runs of the same code: they are replaced
 by placeholders. Zip files (source archives, xlsx) are compared by the hash of each entry.
 """
+
 import hashlib
 import io
 import re
@@ -13,7 +14,10 @@ NORM = [
     (re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}([.,]\d+)?"), "DATETIME"),
     (re.compile(r"\d{4}-\d{2}-\d{2}"), "DATE"),
     (re.compile(r"\d{2}:\d{2}:\d{2}"), "TIME"),
-    (re.compile(r"\d{1,2} [A-Z][a-z]+, \d{4} \d{2}:\d{2}"), "HUMANDATE"),  # "7 December, 2026 15:22"
+    (
+        re.compile(r"\d{1,2} [A-Z][a-z]+, \d{4} \d{2}:\d{2}"),
+        "HUMANDATE",
+    ),  # "7 December, 2026 15:22"
     (re.compile(r"sha256:[0-9a-f]+|[0-9a-f]{64}"), "SHA"),
 ]
 # Zip entries holding only a creation date (xlsx document properties)

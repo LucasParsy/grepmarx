@@ -1,4 +1,5 @@
 """Authentication and page rendering (the first-run flow is checked by the ``admin`` fixture)."""
+
 from __future__ import annotations
 
 import re
@@ -51,7 +52,9 @@ def template_asset_urls() -> set[str]:
     """Every /static/assets/... URL written literally in the application's templates."""
     urls: set[str] = set()
     for template in APP_DIR.glob("*/templates/**/*.html"):
-        urls.update(re.findall(r"/static/assets/[^\"'?#\s)]+", template.read_text(encoding="utf-8")))
+        urls.update(
+            re.findall(r"/static/assets/[^\"'?#\s)]+", template.read_text(encoding="utf-8"))
+        )
     return urls
 
 
@@ -62,7 +65,9 @@ def test_template_assets_are_served(client) -> None:
     assert len(urls) > 20  # the regex still finds the <script>/<link> tags
     missing = sorted(url for url in urls if client.get(url).status_code != 200)
     assert missing == sorted(KNOWN_MISSING_ASSETS & urls)
-    assert KNOWN_MISSING_ASSETS <= urls, "a known-missing asset is no longer referenced: update the list"
+    assert KNOWN_MISSING_ASSETS <= urls, (
+        "a known-missing asset is no longer referenced: update the list"
+    )
 
 
 def test_login_page_renders(anonymous_client) -> None:

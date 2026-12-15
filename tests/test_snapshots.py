@@ -4,6 +4,7 @@ per-version / per-analysis downloads, deletion and its refusals, access control.
 Analyses are inserted directly in the database (no scan) where only their rows and
 folders matter; the real scan results come from the ``scanned_project`` fixture.
 """
+
 from __future__ import annotations
 
 import io
@@ -11,7 +12,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from conftest import make_zip
 from sample_data import ADMIN_PASSWORD, SAMPLE_PROJECT_FILES
 
@@ -80,7 +80,9 @@ def test_upload_new_version(client, two_versions, workdir, db_context) -> None:
     # The dashboard lists both versions and says the latest one isn't scanned
     page = client.get(f"/projects/{project_id}").get_data(as_text=True)
     assert "The latest version is not scanned yet" in page
-    assert f"snapshot-{two_versions['first']}" in page and f"snapshot-{two_versions['second']}" in page
+    assert (
+        f"snapshot-{two_versions['first']}" in page and f"snapshot-{two_versions['second']}" in page
+    )
     # Each version's archive stays downloadable
     response = client.get(f"/projects/snapshots/{two_versions['first']}/download_sources")
     assert response.status_code == 200
@@ -190,7 +192,9 @@ def test_history_of_scanned_project(client, scanned_project) -> None:
 # --- access control ----------------------------------------------------------
 
 
-def test_versions_need_project_access(client, anonymous_client, login, two_versions, db_context) -> None:
+def test_versions_need_project_access(
+    client, anonymous_client, login, two_versions, db_context
+) -> None:
     """A user outside the project's teams can't upload, download or delete versions."""
     from app import db
     from app.base.models import Team, User
@@ -227,7 +231,10 @@ def test_versions_need_project_access(client, anonymous_client, login, two_versi
     ):
         assert anonymous_client.get(url).status_code == 403, url
     assert anonymous_client.post(f"/analysis/{analysis_id}/remove").status_code == 403
-    assert anonymous_client.post(f"/projects/snapshots/{two_versions['first']}/remove").status_code == 403
+    assert (
+        anonymous_client.post(f"/projects/snapshots/{two_versions['first']}/remove").status_code
+        == 403
+    )
     assert len(_snapshot_ids(db_context, project_id)) == 2
 
 
