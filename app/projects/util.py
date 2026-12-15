@@ -65,9 +65,19 @@ def remove_snapshot(snapshot: Snapshot) -> str:
     if os.path.isdir(snapshot.path):
         rmtree(snapshot.path)
     project.snapshots.remove(snapshot)  # delete-orphan: deletes it, and the list stays current
+    db.session.flush()
+    remove_orphan_findings(project)
     update_project_summary(project)
     db.session.commit()
     return ""
+
+
+def remove_orphan_findings(project: Project) -> None:
+    """Delete the project's findings that no analysis detects any more (their analyses
+    were deleted)."""
+    for finding in list(project.findings):
+        if not finding.detections:
+            project.findings.remove(finding)
 
 
 def update_project_summary(project: Project) -> None:
@@ -81,7 +91,7 @@ def add_snapshot(
     project: Project, archive: FileStorage, creator: User
 ) -> tuple[Snapshot | None, str]:
     """Store an uploaded source archive as a new snapshot of the project: save it, check
-    it, extract it and count its lines of code. Committed on success.
+    it, extract it and count its lines of code.
 
     Args:
         project: project the sources belong to (already in the database)
@@ -178,7 +188,7 @@ def check_zipfile(zip_path):
 
 
 def count_occurences(analysis) -> int:
-    """Count the total number of vulnerability occurences found by an analysis.
+    """Count the total number of detections (SAST results) of an analysis.
 
     Args:
         analysis (Analysis): analysis whose occurences must be counted
@@ -186,7 +196,7 @@ def count_occurences(analysis) -> int:
     Returns:
         int: Total vulnerability occurences
     """
-    return sum(len(c_vulnerability.occurences) for c_vulnerability in analysis.vulnerabilities)
+    return sum(len(c_vulnerability.detections) for c_vulnerability in analysis.vulnerabilities)
 
 
 def calculate_risk_level(analysis) -> int:
@@ -491,7 +501,7 @@ def generate_xls(project, selected_option):
         sheets["MainSheet"][f"K{5 + index}"] = vulnerabilitie.impact
         sheets["MainSheet"][f"L{5 + index}"] = vulnerabilitie.likelihood
         sheets["MainSheet"][f"M{5 + index}"] = vulnerabilitie.description
-        sheets["MainSheet"][f"W{5 + index}"] = len(vulnerabilitie.occurences)
+        sheets["MainSheet"][f"W{5 + index}"] = len(vulnerabilitie.detections)
         # Create vulnerabilities occurences sheets button
         sheets["MainSheet"][f"X{5 + index}"] = f"{vulnerabilitie.id} details"
         sheets["MainSheet"][f"X{5 + index}"].hyperlink = f"#'vulnerabilitie {vulnerabilitie.id}'!A1"
@@ -520,18 +530,18 @@ def generate_xls(project, selected_option):
                 cell.alignment = Alignment(horizontal="center", vertical="center")
                 # Set cells background color
                 cell.fill = PatternFill(start_color="DEE6BD", end_color="DEE6BD", fill_type="solid")
-        # Set occurences data
-        for index, occurence in enumerate(vulnerabilitie.occurences):
+        # Set detections data
+        for index, detection in enumerate(vulnerabilitie.detections):
             if (
-                (selected_option == "only_confirmed" and occurence.status == 1)
-                or (selected_option == "confirmed_and_undefined" and occurence.status in [1, 0])
+                (selected_option == "only_confirmed" and detection.status == 1)
+                or (selected_option == "confirmed_and_undefined" and detection.status in [1, 0])
                 or (selected_option == "all")
             ):
                 sheets[sheet_name].merge_cells(f"A{4 + index}:D{4 + index}")
-                sheets[sheet_name][f"A{4 + index}"] = occurence.file_path
-                sheets[sheet_name][f"E{4 + index}"] = occurence.id
+                sheets[sheet_name][f"A{4 + index}"] = detection.file_path
+                sheets[sheet_name][f"E{4 + index}"] = detection.id
                 sheets[sheet_name].merge_cells(f"F{4 + index}:Z{4 + index}")
-                sheets[sheet_name][f"F{4 + index}"] = occurence.match_string
+                sheets[sheet_name][f"F{4 + index}"] = detection.snippet
     # Save XLS file on disk
     export_folder = os.path.abspath(analysis.exports_path)
     if not os.path.isdir(export_folder):

@@ -259,18 +259,21 @@ def project_and_scan():
         AppInspector,
         InspectorTag,
         Match,
-        Occurence,
         Vulnerability,
     )
+
+    def results(vulnerability) -> list:
+        """SAST results of a rule: detections, or occurences before the Finding model."""
+        return getattr(vulnerability, "detections", None) or vulnerability.occurences
 
     with app.app_context():
         an = Analysis.query.first()
         print(
             "analysis:", an.id, "project status/err:", an.project.status, an.project.error_message
         )
-        vulns = [(v.id, v.title, [o.id for o in v.occurences]) for v in Vulnerability.query.all()]
+        vulns = [(v.id, v.title, [o.id for o in results(v)]) for v in Vulnerability.query.all()]
         print("vulns:", vulns)
-        occ_files = sorted(o.file_path for o in Occurence.query.all())
+        occ_files = sorted(o.file_path for v in Vulnerability.query.all() for o in results(v))
         print("occurrence files:", occ_files)
         ai = AppInspector.query.first()
         ai_id = ai.id if ai else None

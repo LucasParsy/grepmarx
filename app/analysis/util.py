@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from collections import defaultdict
+from dataclasses import asdict
 from datetime import datetime
 from glob import glob
 from shutil import copyfile, rmtree
@@ -19,18 +20,18 @@ from yaml import safe_dump, safe_load
 
 from app import celery, db
 from app.analysis.detections import (
-    Detection,
+    DetectionRecord,
+    assign_fingerprints,
     clean_report_paths,
     opengrep_json_to_detections,
 )
 from app.analysis.models import (
     Analysis,
     AppInspector,
-    DataflowPosition,
+    Detection,
+    Finding,
     InspectorTag,
     Match,
-    Occurence,
-    Position,
     Vulnerability,
     VulnerableDependency,
     VulnerableDependencyReference,
@@ -56,8 +57,9 @@ from app.constants import (
     STATUS_ANALYZING,
     STATUS_ERROR,
     STATUS_FINISHED,
+    TO_REVIEW,
 )
-from app.projects.util import update_project_summary
+from app.projects.util import remove_orphan_findings, update_project_summary
 
 ##
 ## Analysis utils
@@ -168,6 +170,8 @@ def remove_analysis(analysis: Analysis) -> str:
     if os.path.isdir(analysis.path):
         rmtree(analysis.path)
     analysis.snapshot.analyses.remove(analysis)  # delete-orphan: deletes it
+    db.session.flush()
+    remove_orphan_findings(project)
     update_project_summary(project)
     db.session.commit()
     return ""
@@ -276,8 +280,9 @@ def sast_scan(
                 clean_report_paths(outputs[fmt], project_rules_path, scan_path)
         # Load results into the analysis object
         if res:
-            detections = opengrep_json_to_detections(json.loads(res), project_rules_path, scan_path)
-            load_sast_scan_results(analysis, detections)
+            records = opengrep_json_to_detections(json.loads(res), project_rules_path, scan_path)
+            assign_fingerprints(records, scan_path)
+            load_sast_scan_results(analysis, records)
     current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
     if timed_out_chunks:
         return [
@@ -345,59 +350,71 @@ def opengrep_invoke(
     return result
 
 
-def load_sast_scan_results(analysis: Analysis, detections: list[Detection]) -> None:
-    """Store SAST detections in the analysis: one Vulnerability per rule (created at its
-    first detection, holding the rule's metadata), one Occurence per detection.
+def load_sast_scan_results(analysis: Analysis, records: list[DetectionRecord]) -> None:
+    """Store fingerprinted SAST results in the analysis: one Vulnerability per rule (created
+    at its first record, holding the rule's metadata) and one Detection per record.
     """
     current_app.logger.info(
-        "[Analysis %i] Loading %i SAST results in database", analysis.id, len(detections)
+        "[Analysis %i] Loading %i SAST results in database", analysis.id, len(records)
     )
+    project = analysis.project
+    findings = {f.fingerprint: f for f in project.findings}
     vulnerabilities = {v.title: v for v in analysis.vulnerabilities}
-    for detection in detections:
-        vulnerability = vulnerabilities.get(detection.rule_id)
+    new_findings = 0
+    for record in records:
+        vulnerability = vulnerabilities.get(record.rule_id)
         if vulnerability is None:
-            vulnerability = load_vulnerability(detection)
+            vulnerability = load_vulnerability(record)
             analysis.vulnerabilities.append(vulnerability)
-            vulnerabilities[detection.rule_id] = vulnerability
-        vulnerability.occurences.append(load_occurence(detection))
+            vulnerabilities[record.rule_id] = vulnerability
+        finding = findings.get(record.fingerprint)
+        if finding is None:
+            finding = Finding(
+                project=project,
+                fingerprint=record.fingerprint,
+                tool=record.tool,
+                rule_id=record.rule_id,
+                file_path=record.file_path,
+                status=TO_REVIEW["id"],
+            )
+            findings[record.fingerprint] = finding
+            new_findings += 1
+        vulnerability.detections.append(load_detection(record, finding))
+    current_app.logger.info(
+        "[Analysis %i] %i new finding(s), %i already known",
+        analysis.id,
+        new_findings,
+        len(records) - new_findings,
+    )
 
 
-def load_vulnerability(detection: Detection) -> Vulnerability:
-    """Vulnerability (rule-level information) of a detection; the first CWE and OWASP
-    entries are kept."""
+def load_vulnerability(record: DetectionRecord) -> Vulnerability:
+    """Vulnerability (rule-level information) of a record; the first CWE and OWASP entries
+    are kept."""
     return Vulnerability(
-        title=detection.rule_id,
-        description=detection.message,
-        severity=detection.severity,
-        impact=detection.impact,
-        likelihood=detection.likelihood,
-        confidence=detection.confidence,
-        cwe=detection.cwe[0] if detection.cwe else None,
-        owasp=detection.owasp[0] if detection.owasp else None,
-        references=" ".join(detection.references) if detection.references else None,
+        title=record.rule_id,
+        description=record.message,
+        severity=record.severity,
+        impact=record.impact,
+        likelihood=record.likelihood,
+        confidence=record.confidence,
+        cwe=record.cwe[0] if record.cwe else None,
+        owasp=record.owasp[0] if record.owasp else None,
+        references=" ".join(record.references) if record.references else None,
     )
 
 
-def load_occurence(detection: Detection) -> Occurence:
-    """Occurence (location, matched lines, taint trace) of a detection."""
-    occurence = Occurence(file_path=detection.file_path, match_string=detection.snippet)
-    occurence.position = Position(
-        line_start=detection.line_start,
-        line_end=detection.line_end,
-        column_start=detection.column_start,
-        column_end=detection.column_end,
+def load_detection(record: DetectionRecord, finding: Finding) -> Detection:
+    """Detection (location, matched lines, taint trace) of a record."""
+    return Detection(
+        finding=finding,
+        line_start=record.line_start,
+        line_end=record.line_end,
+        column_start=record.column_start,
+        column_end=record.column_end,
+        snippet=record.snippet,
+        dataflow=[asdict(step) for step in record.dataflow],
     )
-    occurence.dataflow = [
-        DataflowPosition(
-            content=step.content,
-            line_start=step.line_start,
-            line_end=step.line_end,
-            column_start=step.column_start,
-            column_end=step.column_end,
-        )
-        for step in detection.dataflow
-    ]
-    return occurence
 
 
 def generate_opengrep_options(analysis):
@@ -989,7 +1006,7 @@ def load_tags(data_in_detailed):
         data_in_detailed (dict): 'data' elements with its properties
 
     Returns:
-        Occurence: fully populated occurence
+        InspectorTag: fully populated tag
     """
     tags = InspectorTag(
         start_line=data_in_detailed["startLocationLine"],

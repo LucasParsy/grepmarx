@@ -2,51 +2,51 @@
     <div class="modal-content">
         <div class="modal-header">
             <div class="h5">
-                {% if occurence.vulnerability.severity == "critical" %}
+                {% if detection.vulnerability.severity == "critical" %}
                 <span class="badge badge-lg bg-danger p-2 pl-3 pr-3">CRITICAL</span>
                 {% endif %}
-                {% if occurence.vulnerability.severity == "high" %}
+                {% if detection.vulnerability.severity == "high" %}
                 <span class="badge badge-lg bg-orange p-2 pl-3 pr-3">HIGH</span>
                 {% endif %}
-                {% if occurence.vulnerability.severity == "medium" %}
+                {% if detection.vulnerability.severity == "medium" %}
                 <span class="badge badge-lg bg-warning p-2 pl-3 pr-3">MEDIUM</span>
                 {% endif %}
-                {% if occurence.vulnerability.severity == "low" %}
+                {% if detection.vulnerability.severity == "low" %}
                 <span class="badge badge-lg bg-info p-2 pl-3 pr-3">LOW</span>
                 {% endif %}
-                {% if occurence.vulnerability.severity == "info" %}
+                {% if detection.vulnerability.severity == "info" %}
                 <span class="badge badge-lg bg-secondary p-2 pl-3 pr-3">INFO</span>
                 {% endif %}
                 &nbsp;
             </div>
             <h4 class="text-smallcaps">
-                {{ occurence.vulnerability.title|replace('-',' ')|replace('_',' ') }}
+                {{ detection.vulnerability.title|replace('-',' ')|replace('_',' ') }}
             </h4>
             <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                 <span aria-hidden="true">×</span>
             </button>
         </div>
         <div class="modal-body">
-            <p>{{ occurence.vulnerability.description }}</p>
+            <p>{{ detection.vulnerability.description }}</p>
             <small><i>
-                @{{ occurence.file_path }}:{{ occurence.position.line_start }}-{{ occurence.position.line_end }}
+                @{{ detection.file_path }}:{{ detection.line_start }}-{{ detection.line_end }}
             </i></small>
-            <pre class="modal-code text-monospace">{{ occurence.match_string }}</pre>
-            {% if occurence.vulnerability.owasp is not none %}
-            <a href="{{ owasp_links[occurence.vulnerability.owasp[:3].split(':')[0]] }}" target="_blank">
-                <span class="badge badge-lg bg-success">{{ occurence.vulnerability.owasp }}</span>
+            <pre class="modal-code text-monospace">{{ detection.snippet }}</pre>
+            {% if detection.vulnerability.owasp is not none %}
+            <a href="{{ owasp_links[detection.vulnerability.owasp[:3].split(':')[0]] }}" target="_blank">
+                <span class="badge badge-lg bg-success">{{ detection.vulnerability.owasp }}</span>
             </a>
             {% endif %}
-            {% if occurence.vulnerability.cwe is not none %}
-            <a href="https://cwe.mitre.org/data/definitions/{{ occurence.vulnerability.cwe[:8].split(':')[0].split('-')[1] }}.html" target="_blank">
-                <span class="badge badge-lg bg-info">{{ occurence.vulnerability.cwe }}</span>
+            {% if detection.vulnerability.cwe is not none %}
+            <a href="https://cwe.mitre.org/data/definitions/{{ detection.vulnerability.cwe[:8].split(':')[0].split('-')[1] }}.html" target="_blank">
+                <span class="badge badge-lg bg-info">{{ detection.vulnerability.cwe }}</span>
             </a>
             {% endif %}
         </div>
         <div class="modal-footer">
-            {% if occurence.vulnerability.references is not none %}
+            {% if detection.vulnerability.references is not none %}
             <p>
-                {% for reference in occurence.vulnerability.references.split(' ') %}
+                {% for reference in detection.vulnerability.references.split(' ') %}
                 <a target="_blank" href="{{ reference }}">
                     <i class="fas fa-external-link-square-alt"></i>
                     Reference#{{ loop.index }}

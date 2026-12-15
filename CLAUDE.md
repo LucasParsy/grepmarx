@@ -65,7 +65,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 100 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 105 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -103,6 +103,14 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   those of the latest analysis. `Project.occurences_count` / `risk_level` cache the latest
   analysis: call `update_project_summary()` whenever the latest snapshot or analysis changes
   (upload, deletion, scan end).
+- SAST results: `Vulnerability` (one rule in one analysis: its metadata as scanned, `title` = rule
+  id) 1–n `Detection` (one location: position, `snippet`, `dataflow` JSON list) n–1 `Finding`
+  (per project, unique `fingerprint`; holds the triage `status`, so it carries over to later
+  scans). Fingerprint = hash(tool, rule id, file path, normalized matched code, rank among
+  identical matches), from `analysis/detections.py`; columns are 1-based *bytes*. Deleting
+  analyses must call `remove_orphan_findings()` (findings no analysis detects any more).
+  Workbench URLs (`/analysis/codeview/<id>`, `occurence_details`, `save_status`) take detection
+  ids.
 - Project status: `STATUS_FINISHED = 1`, `STATUS_ANALYZING = 2`. Unauthenticated
   requests get a 403 page, not a redirect. `User.role` is a string ("0"/"1").
 - PostgreSQL: keep **psycopg2** and name it in URLs (`postgresql+psycopg2://`).
@@ -125,7 +133,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   (`sbom-<type>.cdx.json`, merged by `merge_sbom_properties()`).
 - SAST results: `sast_scan()` reads opengrep's JSON (its SARIF lacks impact/likelihood, used for
   the severity, sorts CWE/OWASP and hides references in markdown) and converts it with
-  `analysis/detections.py` into tool-independent `Detection` records, which the loader stores; a
+  `analysis/detections.py` into tool-independent `DetectionRecord`s, which are fingerprinted and stored; a
   future tool gets its own converter to the same record. opengrep prefixes rule ids with the
   `--config` folder relative to the cwd, dotted (`data.projects.1.….rules.<id>`): stripped in the
   records and in the SARIF / text exports (`clean_report_paths()`). opengrep 2.x writes

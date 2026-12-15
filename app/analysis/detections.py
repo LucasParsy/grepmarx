@@ -1,13 +1,15 @@
 """Tool-independent records of SAST results.
 
-Each scanner's output is converted into `Detection` objects (one per reported location):
-the code that stores results, and later fingerprints them, only reads these records. One
+Each scanner's output is converted into `DetectionRecord` objects (one per reported
+location): the code that fingerprints and stores results only reads these records. One
 converter per output format: `opengrep_json_to_detections()` for opengrep's JSON (which
 carries the full rule metadata, unlike its SARIF output).
 """
 
 import os
+from collections import defaultdict
 from dataclasses import dataclass, field
+from hashlib import sha256
 
 from app.rules.util import generate_severity
 
@@ -25,9 +27,8 @@ class DataflowStep:
 
 
 @dataclass
-class Detection:
-    """One location reported by a SAST tool for one rule.
-    """
+class DetectionRecord:
+    """One location reported by a SAST tool for one rule."""
 
     tool: str
     rule_id: str  # as written in the rule, without the rules folder prefix
@@ -46,6 +47,7 @@ class Detection:
     owasp: list[str] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     dataflow: list[DataflowStep] = field(default_factory=list)
+    fingerprint: str = ""  # set by assign_fingerprints()
 
 
 def dotted_folder(path: str) -> str:
@@ -84,7 +86,7 @@ def _dataflow_steps(trace: list[dict]) -> list[DataflowStep]:
 
 def opengrep_json_to_detections(
     report: dict, rules_path: str, sources_path: str
-) -> list[Detection]:
+) -> list[DetectionRecord]:
     """Convert opengrep's JSON report into detections.
 
     Args:
@@ -98,7 +100,7 @@ def opengrep_json_to_detections(
     for result in report.get("results") or []:
         extra = result.get("extra", {})
         metadata = extra.get("metadata") or {}
-        detection = Detection(
+        detection = DetectionRecord(
             tool="opengrep",
             rule_id=result["check_id"].removeprefix(rules_prefix),
             message=extra.get("message", ""),
@@ -120,6 +122,72 @@ def opengrep_json_to_detections(
         generate_severity(detection)
         detections.append(detection)
     return detections
+
+
+def matched_code(
+    source: bytes, line_start: int, col_start: int, line_end: int, col_end: int
+) -> str:
+    """Code between two positions of a file, as opengrep reports them: 1-based lines and
+    1-based columns counted in bytes. Positions outside the file give what remains in it."""
+    lines = source.split(b"\n")
+    if line_start < 1 or line_start > len(lines):
+        return ""
+    if line_start == line_end:
+        code = lines[line_start - 1][col_start - 1 : col_end - 1]
+    else:
+        code = b"\n".join(
+            [lines[line_start - 1][col_start - 1 :]]
+            + lines[line_start : line_end - 1]
+            + [lines[line_end - 1][: col_end - 1] if line_end <= len(lines) else b""]
+        )
+    return code.decode("utf-8", errors="replace")
+
+
+def normalize_code(code: str) -> str:
+    """replace all withespace/indentation to one space."""
+    return " ".join(code.split())
+
+
+def fingerprint(tool: str, rule_id: str, file_path: str, code: str, index: int) -> str:
+    """Stable identity of a finding across scans: it doesn't depend on line numbers, so it
+    survives code added or moved around it, but changes with the matched code itself.
+
+    Args:
+        code: normalized matched code
+        index: rank of the match among the file's matches of the same rule with the same
+            code (identical matches can't be told apart otherwise)
+    """
+    key = "\x1f".join((tool, rule_id, file_path, code, str(index)))
+    return sha256(key.encode()).hexdigest()
+
+
+def assign_fingerprints(records: list[DetectionRecord], sources_path: str) -> None:
+    """Set the fingerprint of each record, reading the matched code in the scanned sources
+    (the record's snippet when the file can't be read). Records of one file must all be in
+    `records`: identical matches are numbered in the order of their positions."""
+    sources: dict[str, bytes | None] = {}
+    groups: dict[tuple, list[DetectionRecord]] = defaultdict(list)
+    for record in records:
+        if record.file_path not in sources:
+            try:
+                with open(os.path.join(sources_path, record.file_path), "rb") as f:
+                    sources[record.file_path] = f.read()
+            except OSError:
+                sources[record.file_path] = None
+        source = sources[record.file_path]
+        code = (
+            matched_code(
+                source, record.line_start, record.column_start, record.line_end, record.column_end
+            )
+            if source is not None
+            else record.snippet
+        )
+        key = (record.tool, record.rule_id, record.file_path, normalize_code(code))
+        groups[key].append(record)
+    for key, group in groups.items():
+        group.sort(key=lambda r: (r.line_start, r.column_start))
+        for index, record in enumerate(group):
+            record.fingerprint = fingerprint(*key, index)
 
 
 def clean_report_paths(report_file: str, rules_path: str, sources_path: str) -> None:

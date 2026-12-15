@@ -29,9 +29,9 @@ from app.analysis.forms import MarkdownDependenciesForm, ScanForm
 from app.analysis.models import (
     Analysis,
     AppInspector,
+    Detection,
     InspectorTag,
     Match,
-    Occurence,
     Vulnerability,
     VulnerableDependency,
 )
@@ -217,18 +217,17 @@ def analysis_workbench(analysis_id):
     )
 
 
-@blueprint.route("/analysis/codeview/<occurence_id>")
+@blueprint.route("/analysis/codeview/<detection_id>")
 @login_required
-def analysis_codeview(occurence_id):
-    # Get occurence infos
-    occurence = Occurence.query.filter_by(id=occurence_id).first_or_404()
-    project_id = occurence.vulnerability.analysis.project.id
+def analysis_codeview(detection_id):
+    detection = Detection.query.filter_by(id=detection_id).first_or_404()
+    analysis = detection.vulnerability.analysis
     # Check if the user has access to the project
-    if not has_access(current_user, occurence.vulnerability.analysis.project):
+    if not has_access(current_user, analysis.project):
         return render_template("403.html"), 403
     # Get the source code file, in the scanned snapshot
-    source_path = occurence.vulnerability.analysis.snapshot.extract_path
-    file = os.path.join(source_path, occurence.file_path)
+    source_path = analysis.snapshot.extract_path
+    file = os.path.join(source_path, detection.file_path)
     # Mitigate path traversal risk: the resolved file must be inside the extract folder.
     # commonpath compares path components (commonprefix compared characters, so a sibling
     # folder such as "extract_x/" passed the check; it is also deprecated in Python 3.15).
@@ -240,7 +239,7 @@ def analysis_codeview(occurence_id):
         raw_data = f.read()
         encoding = chardet.detect(raw_data)["encoding"]
     # Open the file with detected encoding
-    with open(file, "r", encoding=encoding, errors="replace") as f:
+    with open(file, encoding=encoding, errors="replace") as f:
         code = f.read()
     # Try to guess file language for syntax highlighting
     try:
@@ -249,60 +248,54 @@ def analysis_codeview(occurence_id):
         language = "generic"
     # Define lines to be highlighted
     hl_lines = (
-        str(occurence.position.line_start) + "-" + str(occurence.position.line_end)
-        if occurence.position.line_end > occurence.position.line_start
-        else str(occurence.position.line_start)
+        f"{detection.line_start}-{detection.line_end}"
+        if detection.line_end > detection.line_start
+        else str(detection.line_start)
     )
-    # code = Markup(code)
     return render_template(
         "analysis_occurence_codeview.html",
         code=code,
         language=language,
         hl_lines=hl_lines,
         user=current_user,
-        project_id=project_id,
-        occurence=occurence,
+        project_id=analysis.project.id,
+        detection=detection,
     )
 
 
-@blueprint.route("/analysis/occurence_details/<occurence_id>")
+@blueprint.route("/analysis/occurence_details/<detection_id>")
 @login_required
-def analysis_occurence_details(occurence_id):
-    occurence = Occurence.query.filter_by(id=occurence_id).first_or_404()
+def analysis_occurence_details(detection_id):
+    detection = Detection.query.filter_by(id=detection_id).first_or_404()
     # Check if the user has access to the project
-    if not has_access(current_user, occurence.vulnerability.analysis.project):
+    if not has_access(current_user, detection.vulnerability.analysis.project):
         return render_template("403.html"), 403
     return render_template(
         "analysis_occurence_details.html",
-        occurence=occurence,
+        detection=detection,
         owasp_links=OWASP_TOP10_LINKS,
     )
 
 
-@blueprint.route("/analysis/occurences_table/<occurence_id>/save_status", methods=["GET"])
+@blueprint.route("/analysis/occurences_table/<detection_id>/save_status", methods=["GET"])
 @login_required
-def save_status(occurence_id):
-    vulnerability_id = request.args.get("vulnerabilityId")
-    vulnerability = Vulnerability.query.filter_by(id=vulnerability_id).first_or_404()
+def save_status(detection_id):
+    """Set the triage status of a detection's finding"""
+    detection = Detection.query.filter_by(id=detection_id).first_or_404()
     # Check if the user has access to the project
-    if not has_access(current_user, vulnerability.analysis.project):
+    if not has_access(current_user, detection.vulnerability.analysis.project):
         return render_template("403.html"), 403
-    for occurence in vulnerability.occurences:
-        if occurence.id == int(occurence_id):
-            occurence.status = request.args.get("status")
-            try:
-                db.session.commit()
-                flash(f"Occurence {occurence_id} status updated successfully.", "success")
-                return (
-                    jsonify({"message": f"Occurence {occurence_id} status updated successfully."}),
-                    200,
-                )
-            except Exception as e:
-                db.session.rollback()
-                flash("Error : Add occurence status wto db faild.")
-                return jsonify({"error": str(e)}), 500
-    flash("Error: Occurence not found.")
-    return "Error", 404
+    try:
+        status = int(request.args.get("status", ""))
+    except ValueError:
+        return jsonify({"error": "Invalid status"}), 400
+    if status not in [s["id"] for s in STATUS]:
+        return jsonify({"error": "Invalid status"}), 400
+    detection.finding.status = status
+    db.session.commit()
+    message = f"Occurence {detection_id} status updated successfully."
+    flash(message, "success")
+    return jsonify({"message": message}), 200
 
 
 @blueprint.route("/analysis/occurences_table/<vulnerability_id>", methods=["POST", "GET"])

@@ -1,5 +1,6 @@
 """SAST results conversion: a real opengrep run (taint rule, dotted rule id) converted into
-Detection records, stored as occurences, and its SARIF / text reports cleaned.
+DetectionRecord objects, stored as detections, and its SARIF / text reports cleaned;
+fingerprints (stable when code moves, distinct for identical matches).
 
 Opengrep runs once for the module, laid out like a scan: rules and sources in folders
 relative to the working directory (the test run's temporary cwd).
@@ -121,16 +122,18 @@ def test_dataflow_trace(detections) -> None:
     assert detections["my.dotted.rule"].dataflow == []
 
 
-def test_occurence_keeps_the_dataflow(detections) -> None:
-    from app.analysis.util import load_occurence, load_vulnerability
+def test_detection_keeps_the_dataflow(detections) -> None:
+    from app.analysis.models import Finding
+    from app.analysis.util import load_detection, load_vulnerability
 
     taint = detections["taint-cmd"]
     vulnerability = load_vulnerability(taint)
     assert vulnerability.title == "taint-cmd"
     assert vulnerability.cwe == "CWE-78: OS Command Injection"
-    occurence = load_occurence(taint)
-    assert occurence.file_path == "src/app.py"
-    assert [d.content for d in occurence.dataflow] == [s.content for s in taint.dataflow]
+    detection = load_detection(taint, Finding(file_path=taint.file_path))
+    assert detection.file_path == "src/app.py"
+    assert [step["kind"] for step in detection.dataflow] == ["source", "through", "through", "sink"]
+    assert [step["content"] for step in detection.dataflow] == [s.content for s in taint.dataflow]
 
 
 def test_reports_are_cleaned(app, opengrep_run, workdir) -> None:
@@ -149,3 +152,76 @@ def test_reports_are_cleaned(app, opengrep_run, workdir) -> None:
         for location in result["locations"]
     }
     assert uris == {"src/app.py"}
+
+
+# --- fingerprints ------------------------------------------------------------------
+
+
+def _record(rule_id: str, line: int, col_start: int, col_end: int, snippet: str = ""):
+    from app.analysis.detections import DetectionRecord
+
+    return DetectionRecord(
+        tool="opengrep",
+        rule_id=rule_id,
+        message="",
+        severity="low",
+        file_path="app.py",
+        line_start=line,
+        line_end=line,
+        column_start=col_start,
+        column_end=col_end,
+        snippet=snippet,
+    )
+
+
+def _fingerprints(tmp_path: Path, source: str, records: list) -> list[str]:
+    from app.analysis.detections import assign_fingerprints
+
+    (tmp_path / "app.py").write_text(source)
+    assign_fingerprints(records, str(tmp_path))
+    return [r.fingerprint for r in records]
+
+
+def test_fingerprint_follows_moved_code(tmp_path) -> None:
+    """Lines added above, re-indentation: same fingerprint. Columns are 1-based bytes."""
+    before = _fingerprints(tmp_path, "x = 'é'; eval(a)\n", [_record("r", 1, 13, 20)])
+    after = _fingerprints(
+        tmp_path, "import os\n\nif True:\n    x = 'é'; eval(a)\n", [_record("r", 4, 17, 24)]
+    )
+    assert before == after
+
+
+def test_fingerprint_changes_with_code_rule_and_file(tmp_path) -> None:
+    base = _fingerprints(tmp_path, "eval(a)\n", [_record("r", 1, 1, 8)])
+    assert _fingerprints(tmp_path, "eval(b)\n", [_record("r", 1, 1, 8)]) != base
+    assert _fingerprints(tmp_path, "eval(a)\n", [_record("other", 1, 1, 8)]) != base
+    record = _record("r", 1, 1, 8)
+    record.file_path = "lib.py"
+    (tmp_path / "lib.py").write_text("eval(a)\n")
+    assert _fingerprints(tmp_path, "", [record]) != base
+
+
+def test_fingerprint_of_swapped_and_identical_matches(tmp_path) -> None:
+    """Different matches keep their own fingerprint when they swap places; identical ones
+    are told apart by their rank."""
+    first = _fingerprints(
+        tmp_path, "eval(a)\neval(b)\n", [_record("r", 1, 1, 8), _record("r", 2, 1, 8)]
+    )
+    swapped = _fingerprints(
+        tmp_path, "eval(b)\neval(a)\n", [_record("r", 1, 1, 8), _record("r", 2, 1, 8)]
+    )
+    assert swapped == first[::-1]
+    same = _fingerprints(
+        tmp_path, "eval(a)\neval(a)\n", [_record("r", 2, 1, 8), _record("r", 1, 1, 8)]
+    )
+    assert len(set(same)) == 2 and same[1] == first[0]  # rank 0 = first in the file
+
+
+def test_fingerprint_without_the_file_uses_the_snippet(tmp_path) -> None:
+    from app.analysis.detections import assign_fingerprints
+
+    records = [_record("r", 1, 1, 8, snippet="eval(a)")]
+    assign_fingerprints(records, str(tmp_path / "missing"))
+    assert (
+        records[0].fingerprint == _fingerprints(tmp_path, "eval(a)\n", [_record("r", 1, 1, 8)])[0]
+    )

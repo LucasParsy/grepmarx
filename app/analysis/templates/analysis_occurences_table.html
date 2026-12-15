@@ -11,45 +11,45 @@
         </tr>
     </thead>
     <tbody>
-        {% for occurence in vulnerability.occurences %}
-        <tr class="tr-occurence {% if occurence.status ==1 %}confirmed{% endif %} {% if occurence.status ==2 %}false-positive{% endif %}"
-            id="occurence-{{ occurence.id }}">
-            <td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')">
+        {% for detection in vulnerability.detections %}
+        <tr class="tr-occurence {% if detection.status ==1 %}confirmed{% endif %} {% if detection.status ==2 %}false-positive{% endif %}"
+            id="occurence-{{ detection.id }}">
+            <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')">
                 {{ loop.index }}
             </td>
-            <td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')">
+            <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')">
                 <span class="text-monospace text-sm occurence-snippet">
-                    {{ occurence.match_string }}
+                    {{ detection.snippet }}
                 </span>
             </td>
-            {% set folder = occurence.file_path[:-(occurence.file_path.split('/') | last | length)] %}
-            <td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')" title="{{ folder }}">
+            {% set folder = detection.file_path[:-(detection.file_path.split('/') | last | length)] %}
+            <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')" title="{{ folder }}">
                 <span class="">
                     {{ folder }}
                 </span>
             </td>
-            {% set file = occurence.file_path.split('/')|last %}
-            <td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')" title="{{ file }}">
+            {% set file = detection.file_path.split('/')|last %}
+            <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')" title="{{ file }}">
                 <span class="">
                     {{ file }}
                 </span>
-            </td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')">
-            <td onclick="ajaxOccurenceCode(this, '{{ occurence.id }}')">
+            </td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')">
+            <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')">
                 <span class="">
-                    {{ occurence.position.line_start }}{% if occurence.position.line_end > occurence.position.line_start %}-{{ occurence.position.line_end }}{% endif %}
+                    {{ detection.line_start }}{% if detection.line_end > detection.line_start %}-{{ detection.line_end }}{% endif %}
                 </span>
             </td>
             <td class="table-action">
-                <button class="btn btn-sm bg-lightblue" onclick="ajaxOccurenceDetails(this, '{{ occurence.id }}')"
+                <button class="btn btn-sm bg-lightblue" onclick="ajaxOccurenceDetails(this, '{{ detection.id }}')"
                     data-toggle="modal" data-target="#modal-occurence-details">
                     Details
                 </button>
             </td>
             <td class="table-status">
                 <select class="form-control" id="status-filter" name="status"
-                    onchange="saveStatus('{{occurence.id }}', '{{vulnerability.id}}', this.value)">
+                    onchange="saveStatus('{{detection.id }}', '{{vulnerability.id}}', this.value)">
                     {% for elem in status %}
-                    <option value="{{ elem['id'] }}" {% if occurence.status==elem['id'] %} selected {% endif %}> {{
+                    <option value="{{ elem['id'] }}" {% if detection.status==elem['id'] %} selected {% endif %}> {{
                         elem['name'] }}</option>
                     {% endfor %}
                 </select>

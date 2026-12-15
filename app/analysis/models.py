@@ -4,7 +4,7 @@ Copyright (c) 2021 - present Orange Cyberdefense
 
 import os
 
-from sqlalchemy import Boolean, Column, Integer, String
+from sqlalchemy import JSON, Boolean, Column, ForeignKey, Integer, String, UniqueConstraint
 
 from app import db
 from app.constants import (
@@ -84,6 +84,9 @@ class Analysis(db.Model):
 
 
 class Vulnerability(db.Model):
+    """Results of one rule in one analysis: the rule's metadata as scanned (title is the
+    rule id) and its detections."""
+
     __tablename__ = "Vulnerability"
 
     id = Column(Integer, primary_key=True)
@@ -101,49 +104,60 @@ class Vulnerability(db.Model):
     cwe = Column(String)
     owasp = Column(String)
     references = Column(String)
+    detections = db.relationship(
+        "Detection",
+        back_populates="vulnerability",
+        order_by="Detection.id",
+        cascade="all, delete-orphan",
+    )
 
 
-class Occurence(db.Model):
-    __tablename__ = "Occurence"
+class Finding(db.Model):
+    """A SAST issue of a project, followed across its analyses by its fingerprint."""
+
+    __tablename__ = "Finding"
+    __table_args__ = (
+        UniqueConstraint("project_id", "fingerprint", name="uq_finding_project_fingerprint"),
+    )
 
     id = Column(Integer, primary_key=True)
-    vulnerability_id = db.Column(db.Integer, db.ForeignKey("Vulnerability.id"), nullable=False)
-    vulnerability = db.relationship(
-        "Vulnerability",
-        backref=db.backref("occurences", lazy=True, cascade="all, delete-orphan"),
+    project_id = Column(Integer, ForeignKey("Project.id"), nullable=False)
+    project = db.relationship(
+        "Project", backref=db.backref("findings", lazy=True, cascade="all, delete-orphan")
     )
-    match_string = Column(String)
+    fingerprint = Column(String, nullable=False)
+    tool = Column(String, nullable=False)
+    rule_id = Column(String, nullable=False)
     file_path = Column(String, nullable=False)
-    position = db.relationship("Position", uselist=False, back_populates="occurence")
-    status = Column(db.Integer, nullable=True, default=TO_REVIEW["id"])
+    status = Column(Integer, nullable=False, default=TO_REVIEW["id"])
+    detections = db.relationship("Detection", back_populates="finding")
 
 
-class Position(db.Model):
-    __tablename__ = "Position"
+class Detection(db.Model):
+    """One location where an analysis found a finding: position, matched source lines and taint trace"""
 
-    id = Column(Integer, primary_key=True)
-    occurence_id = db.Column(db.Integer, db.ForeignKey("Occurence.id"), nullable=True)
-    occurence = db.relationship("Occurence", back_populates="position")
-    line_start = Column(Integer)
-    line_end = Column(Integer)
-    column_start = Column(Integer)
-    column_end = Column(Integer)
-
-
-class DataflowPosition(db.Model):
-    __tablename__ = "DataflowPosition"
+    __tablename__ = "Detection"
 
     id = Column(Integer, primary_key=True)
-    occurence_id = db.Column(db.Integer, db.ForeignKey("Occurence.id"), nullable=True)
-    occurence = db.relationship(
-        "Occurence",
-        backref=db.backref("dataflow", lazy=True, cascade="all, delete-orphan"),
-    )
-    content = Column(String)
-    line_start = Column(Integer)
-    line_end = Column(Integer)
-    column_start = Column(Integer)
-    column_end = Column(Integer)
+    vulnerability_id = Column(Integer, ForeignKey("Vulnerability.id"), nullable=False)
+    vulnerability = db.relationship("Vulnerability", back_populates="detections")
+    finding_id = Column(Integer, ForeignKey("Finding.id"), nullable=False)
+    finding = db.relationship("Finding", back_populates="detections")
+    line_start = Column(Integer, nullable=False)
+    line_end = Column(Integer, nullable=False)
+    column_start = Column(Integer, nullable=False)
+    column_end = Column(Integer, nullable=False)
+    snippet = Column(String)
+    dataflow = Column(JSON, nullable=False, default=list)
+
+    @property
+    def file_path(self) -> str:
+        return self.finding.file_path
+
+    @property
+    def status(self) -> int:
+        """Triage status of the finding."""
+        return self.finding.status
 
 
 class VulnerableDependency(db.Model):

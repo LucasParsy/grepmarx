@@ -40,7 +40,7 @@
                             {% endif %}
                             &nbsp;
                             {{ vulnerability.title|replace('-',' ')|replace('_',' ') }}
-                            <span class="badge vulnerabilities-list bg-light">{{ vulnerability.occurences|length }}</span>
+                            <span class="badge vulnerabilities-list bg-light">{{ vulnerability.detections|length }}</span>
                         </a>
                         {% endfor %}
                     </div>
@@ -83,7 +83,7 @@
     document.getElementsByClassName("main-header")[0].remove();
     document.getElementsByClassName("main-footer")[0].remove();
     // Init : show the code of the first occurence and occurences of the first vulnerability
-    ajaxOccurenceCode(null, '{{ vulnerabilities[0].occurences[0].id }}');
+    ajaxOccurenceCode(null, '{{ vulnerabilities[0].detections[0].id }}');
     ajaxOccurencesTable(null, '{{ vulnerabilities[0].id }}');
     // Submit select form in analysis_occurence_table.html
     function saveStatus(occurenceId, vulnerabilityId, status) {

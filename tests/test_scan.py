@@ -33,14 +33,15 @@ def vulnerability(scanned_project, db_context) -> dict:
             "id": vuln.id,
             "title": vuln.title,
             "cwe": vuln.cwe,
-            "occurences": [
+            "detections": [
                 {
-                    "id": o.id,
-                    "file_path": o.file_path,
-                    "line_start": o.position.line_start,
-                    "match_string": o.match_string,
+                    "id": d.id,
+                    "finding_id": d.finding_id,
+                    "file_path": d.file_path,
+                    "line_start": d.line_start,
+                    "snippet": d.snippet,
                 }
-                for o in vuln.occurences
+                for d in vuln.detections
             ],
         }
 
@@ -173,10 +174,10 @@ def test_scan_finds_eval_and_honors_ignore_list(vulnerability) -> None:
     assert vulnerability["title"] == SAMPLE_RULE_ID
     assert vulnerability["cwe"].startswith("CWE-95")
     # test/skip.py also calls eval(), but /test/ is in the ignore list
-    assert [o["file_path"] for o in vulnerability["occurences"]] == ["src/app.py"]
-    occurence = vulnerability["occurences"][0]
-    assert occurence["line_start"] == 4
-    assert "eval(x)" in occurence["match_string"]
+    assert [d["file_path"] for d in vulnerability["detections"]] == ["src/app.py"]
+    detection = vulnerability["detections"][0]
+    assert detection["line_start"] == 4
+    assert "eval(x)" in detection["snippet"]
 
 
 def test_appinspector_results_loaded(scanned_project, db_context) -> None:
@@ -203,7 +204,7 @@ def test_workbench_lists_finding(client, scanned_project) -> None:
 
 
 def test_occurence_views(client, vulnerability) -> None:
-    occurence_id = vulnerability["occurences"][0]["id"]
+    occurence_id = vulnerability["detections"][0]["id"]
     response = client.get(f"/analysis/occurences_table/{vulnerability['id']}")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
@@ -219,47 +220,48 @@ def test_occurence_views(client, vulnerability) -> None:
 def test_codeview_refuses_files_outside_extract(
     client, vulnerability, scanned_project, db_context, file_path: str
 ) -> None:
-    """An occurence path pointing outside the project's extract folder is refused (403),
+    """A finding path pointing outside the project's extract folder is refused (403),
     including a sibling folder whose name starts with "extract"."""
     from app import db
-    from app.analysis.models import Occurence
+    from app.analysis.models import Finding
     from app.projects.models import Project
 
-    occurence_id = vulnerability["occurences"][0]["id"]
+    detection = vulnerability["detections"][0]
     with db_context():
         snapshot_path = db.session.get(Project, scanned_project["project_id"]).latest_snapshot.path
     sibling = Path(snapshot_path) / "extract_x"
     sibling.mkdir(exist_ok=True)
     (sibling / "secret.txt").write_text("secret\n")
     with db_context():
-        db.session.get(Occurence, occurence_id).file_path = file_path
+        db.session.get(Finding, detection["finding_id"]).file_path = file_path
         db.session.commit()
     try:
-        response = client.get(f"/analysis/codeview/{occurence_id}")
+        response = client.get(f"/analysis/codeview/{detection['id']}")
         assert response.status_code == 403
         assert "secret" not in response.get_data(as_text=True)
     finally:
         with db_context():
-            db.session.get(Occurence, occurence_id).file_path = vulnerability["occurences"][0][
-                "file_path"
-            ]
+            db.session.get(Finding, detection["finding_id"]).file_path = detection["file_path"]
             db.session.commit()
 
 
 def test_save_occurence_status(client, vulnerability, db_context) -> None:
     from app import db
-    from app.analysis.models import Occurence
-    from app.constants import CONFIRMED
+    from app.analysis.models import Finding
+    from app.constants import CONFIRMED, TO_REVIEW
 
-    occurence_id = vulnerability["occurences"][0]["id"]
-    response = client.get(
-        f"/analysis/occurences_table/{occurence_id}/save_status"
-        f"?vulnerabilityId={vulnerability['id']}&status={CONFIRMED['id']}"
-    )
+    detection = vulnerability["detections"][0]
+    url = f"/analysis/occurences_table/{detection['id']}/save_status?status="
+    response = client.get(url + str(CONFIRMED["id"]))
     assert response.status_code == 200
     assert response.is_json
+    # The status is the finding's
     with db_context():
-        assert db.session.get(Occurence, occurence_id).status == CONFIRMED["id"]
+        assert db.session.get(Finding, detection["finding_id"]).status == CONFIRMED["id"]
+    # Unknown statuses are refused
+    for status in ("7", "x", ""):
+        assert client.get(url + status).status_code == 400
+    client.get(url + str(TO_REVIEW["id"]))
 
 
 def test_appinspector_page(client, scanned_project, db_context) -> None:
@@ -482,3 +484,70 @@ def test_project_removal(client, create_project, workdir, db_context) -> None:
     with db_context():
         assert db.session.get(Project, project_id) is None
     assert not (workdir / "data" / "projects" / str(project_id)).exists()
+
+
+def test_triage_carries_over_to_the_next_version(
+    client, rule_pack_id, create_project, db_context
+) -> None:
+    """A finding confirmed in one version keeps its status in the next one, where its code
+    moved; a new match is a new finding. Deleting analyses removes the findings no analysis
+    detects any more."""
+    from conftest import _scanners_available, make_zip
+
+    from app import db
+    from app.analysis.models import Finding
+    from app.constants import CONFIRMED, TO_REVIEW
+    from app.projects.models import Project
+
+    if not _scanners_available():
+        pytest.skip("opengrep / ApplicationInspector not runnable")
+
+    def scan() -> list[tuple[int, str, int]]:
+        """Scan the latest version; return its (finding id, file path, status) list."""
+        response = client.post(
+            "/analysis/scans/launch",
+            data={
+                "project_id": str(project_id),
+                "rule_packs": [str(rule_pack_id)],
+                "scans": ["SAST"],
+                "ignore_filenames": SCAN_IGNORE_LIST,
+            },
+        )
+        assert response.status_code == 302
+        with db_context():
+            analysis = db.session.get(Project, project_id).latest_analysis
+            return sorted(
+                (d.finding_id, d.file_path, d.status)
+                for v in analysis.vulnerabilities
+                for d in v.detections
+            )
+
+    project_id = create_project("carry-over")
+    ((finding_id, _, _),) = scan()
+    with db_context():
+        detection_id = db.session.get(Finding, finding_id).detections[0].id
+    client.get(f"/analysis/occurences_table/{detection_id}/save_status?status={CONFIRMED['id']}")
+    # Version 2: the eval() moves down, another eval() appears in a new file
+    files = dict(SAMPLE_PROJECT_FILES)
+    files["src/app.py"] = b"import sys\n\n\n" + files["src/app.py"]
+    files["src/new.py"] = b"eval('2')\n"
+    response = client.post(
+        f"/projects/{project_id}/snapshots/add",
+        data={"source_archive": (io.BytesIO(make_zip(files)), "v2.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 302
+    second = scan()
+    assert (finding_id, "src/app.py", CONFIRMED["id"]) in second
+    assert len(second) == 2
+    assert [status for _, path, status in second if path == "src/new.py"] == [TO_REVIEW["id"]]
+    # Deleting the second analysis removes the finding only it detected
+    with db_context():
+        project = db.session.get(Project, project_id)
+        first_id, second_id = (s.analyses[0].id for s in project.snapshots)
+    client.post(f"/analysis/{second_id}/remove")
+    with db_context():
+        assert [f.id for f in db.session.get(Project, project_id).findings] == [finding_id]
+    client.post(f"/analysis/{first_id}/remove")
+    with db_context():
+        assert db.session.get(Project, project_id).findings == []
