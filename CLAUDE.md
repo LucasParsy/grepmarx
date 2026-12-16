@@ -97,7 +97,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
 - Data model: `Project` 1–n `Snapshot` (one upload: archive, extracted sources, lines
   count) 1–n `Analysis` (one scan run: status, warnings in `error_message`, findings,
   dependencies, AppInspector result). Files: `data/projects/<p>/snapshots/<s>/` (archive,
-  `extract/`) and its `analyses/<a>/` (`reports/`, `rules/`, `exports/`, `scan.log`); use the
+  `extract/`) and its `analyses/<a>/` (`reports/`, `rules/` (copied rules, only while the scan runs), `exports/`, `scan.log`); use the
   `path` properties of the models, never rebuild these paths. Pages showing one result use
   `Project.latest_snapshot` / `latest_analysis`; `Project.status` / `error_message` are
   those of the latest analysis. `Project.occurences_count` / `risk_level` cache the latest

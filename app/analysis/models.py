@@ -86,7 +86,7 @@ class Analysis(db.Model):
 
     @property
     def rules_path(self) -> str:
-        """Copy of the rules selected for the scan."""
+        """Copy of the rules selected for the scan, removed when the scan ends."""
         return os.path.join(self.path, ANALYSIS_RULES_FOLDER)
 
     @property

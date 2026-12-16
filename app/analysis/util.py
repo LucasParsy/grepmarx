@@ -149,6 +149,7 @@ def async_scan(self, analysis_id, scans, exports):
         analysis.status = STATUS_ERROR
 
     # Done
+    remove_rules_copy(analysis)
     analysis.finished_on = datetime.now()
     analysis.task_id = ""
     # Update project properties
@@ -160,6 +161,13 @@ def async_scan(self, analysis_id, scans, exports):
         analysis.project.name,
         analysis.project.id,
     )
+
+
+def remove_rules_copy(analysis: Analysis) -> None:
+    """Delete the rules copied for the scan"""
+    if os.path.isdir(analysis.rules_path):
+        rmtree(analysis.rules_path, ignore_errors=True)
+        current_app.logger.info("[Analysis %i] Copied rules removed", analysis.id)
 
 
 def remove_analysis(analysis: Analysis) -> str:
@@ -182,9 +190,10 @@ def remove_analysis(analysis: Analysis) -> str:
     return ""
 
 
-def stop_analysis(analysis):
+def stop_analysis(analysis: Analysis) -> None:
     task_id = analysis.task_id
     celery.control.revoke(task_id, terminate=True, signal="SIGKILL")
+    remove_rules_copy(analysis)
     analysis.status = STATUS_ABORTED
     analysis.task_id = ""
     db.session.commit()
