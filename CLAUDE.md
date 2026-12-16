@@ -65,7 +65,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 117 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 123 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -111,6 +111,14 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   analyses must call `remove_orphan_findings()` (findings no analysis detects any more).
   Workbench URLs (`/analysis/codeview/<id>`, `occurence_details`, `save_status`) take detection
   ids.
+- Triage (`analysis/triage.py`): change a finding's status only through `set_status()`, which
+  records a `TriageEvent` (author, old / new status, reason, batch id) and sets / clears
+  `Finding.agent_triaged`; comments through `add_comment()` (`FindingComment`). The author is
+  always a user (an agent acts on behalf of its API token's user, flagged `by_agent`);
+  `author_name` is kept so history survives user deletion. Both
+  append to the finding's collections: since SQLAlchemy 2.0, setting `child.finding = f` alone
+  doesn't add the child to the session. `save_status` and the comment route are POST forms with
+  CSRF (the workbench page renders the token used by its scripts).
 - Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),
   first / last seen and fixed-in analyses, `Analysis.new_findings_count` / `fixed_findings_count`
   are recomputed from all the project's analyses by `update_lifecycle()`, which

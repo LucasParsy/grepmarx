@@ -386,6 +386,34 @@ def scanned_project(app, client, rule_pack_id, create_project) -> dict[str, int]
     return {"project_id": project_id, "analysis_id": analysis_id}
 
 
+@pytest.fixture
+def vulnerability(scanned_project, db_context) -> dict:
+    """The single vulnerability (sample rule) found by the scan, as plain values."""
+    from app.analysis.models import Vulnerability
+
+    with db_context():
+        vulnerabilities = Vulnerability.query.filter_by(
+            analysis_id=scanned_project["analysis_id"]
+        ).all()
+        assert len(vulnerabilities) == 1
+        vuln = vulnerabilities[0]
+        return {
+            "id": vuln.id,
+            "title": vuln.title,
+            "cwe": vuln.cwe,
+            "detections": [
+                {
+                    "id": d.id,
+                    "finding_id": d.finding_id,
+                    "file_path": d.file_path,
+                    "line_start": d.line_start,
+                    "snippet": d.snippet,
+                }
+                for d in vuln.detections
+            ],
+        }
+
+
 @pytest.fixture(scope="session")
 def db_context(app) -> Callable:
     """Return a context manager opening an application context, for checks on stored data.

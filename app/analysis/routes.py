@@ -25,7 +25,12 @@ from wtforms import SelectChoice
 
 from app import db
 from app.analysis import blueprint
-from app.analysis.forms import MarkdownDependenciesForm, ScanForm
+from app.analysis.forms import (
+    CommentForm,
+    MarkdownDependenciesForm,
+    ScanForm,
+    TriageStatusForm,
+)
 from app.analysis.models import (
     Analysis,
     AppInspector,
@@ -35,6 +40,7 @@ from app.analysis.models import (
     Vulnerability,
     VulnerableDependency,
 )
+from app.analysis.triage import add_comment, set_status
 from app.analysis.util import (
     async_scan,
     create_different_dep_dict,
@@ -54,6 +60,7 @@ from app.constants import (
     OWASP_TOP10_LINKS,
     STATUS,
     STATUS_ANALYZING,
+    STATUS_NAMES,
 )
 from app.projects.forms import ConfirmForm
 from app.projects.models import Project
@@ -213,6 +220,8 @@ def analysis_workbench(analysis_id):
         "analysis_workbench.html",
         user=current_user,
         vulnerabilities=vulnerabilities,
+        # Its CSRF token is sent with the status changes of the findings table
+        triage_form=TriageStatusForm(),
         segment="",
     )
 
@@ -263,6 +272,23 @@ def analysis_codeview(detection_id):
     )
 
 
+def render_occurence_details(
+    detection: Detection, comment_form: CommentForm | None = None, status: int = 200
+):
+    """Details modal of a detection: rule, location, triage status, history and comments."""
+    finding = detection.finding
+    status_form = TriageStatusForm(formdata=None, status=finding.status)
+    return render_template(
+        "analysis_occurence_details.html",
+        detection=detection,
+        finding=finding,
+        owasp_links=OWASP_TOP10_LINKS,
+        status_names=STATUS_NAMES,
+        status_form=status_form,
+        comment_form=comment_form or CommentForm(formdata=None),
+    ), status
+
+
 @blueprint.route("/analysis/occurence_details/<detection_id>")
 @login_required
 def analysis_occurence_details(detection_id):
@@ -270,28 +296,37 @@ def analysis_occurence_details(detection_id):
     # Check if the user has access to the project
     if not has_access(current_user, detection.vulnerability.analysis.project):
         return render_template("403.html"), 403
-    return render_template(
-        "analysis_occurence_details.html",
-        detection=detection,
-        owasp_links=OWASP_TOP10_LINKS,
-    )
+    return render_occurence_details(detection)
 
 
-@blueprint.route("/analysis/occurences_table/<detection_id>/save_status", methods=["GET"])
+@blueprint.route("/analysis/occurence_details/<detection_id>/comment", methods=["POST"])
+@login_required
+def add_occurence_comment(detection_id):
+    """Comment on a detection's finding; returns the details modal, with the new comment
+    (or the form's errors, status 400)."""
+    detection = Detection.query.filter_by(id=detection_id).first_or_404()
+    if not has_access(current_user, detection.vulnerability.analysis.project):
+        return render_template("403.html"), 403
+    form = CommentForm()
+    if not form.validate_on_submit():
+        return render_occurence_details(detection, comment_form=form, status=400)
+    add_comment(detection.finding, form.text.data, current_user)
+    db.session.commit()
+    return render_occurence_details(detection)
+
+
+@blueprint.route("/analysis/occurences_table/<detection_id>/save_status", methods=["POST"])
 @login_required
 def save_status(detection_id):
-    """Set the triage status of a detection's finding"""
+    """Set the triage status of a detection's finding, with an optional reason"""
     detection = Detection.query.filter_by(id=detection_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, detection.vulnerability.analysis.project):
         return render_template("403.html"), 403
-    try:
-        status = int(request.args.get("status", ""))
-    except ValueError:
-        return jsonify({"error": "Invalid status"}), 400
-    if status not in [s["id"] for s in STATUS]:
-        return jsonify({"error": "Invalid status"}), 400
-    detection.finding.status = status
+    form = TriageStatusForm()
+    if not form.validate_on_submit():
+        return jsonify({"error": "Invalid status", "details": form.errors}), 400
+    set_status(detection.finding, form.status.data, current_user, reason=form.reason.data)
     db.session.commit()
     message = f"Occurence {detection_id} status updated successfully."
     flash(message, "success")

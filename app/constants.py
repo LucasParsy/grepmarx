@@ -61,6 +61,7 @@ CONFIRMED = {"id": 1, "name": "Confirmed"}
 FALSE_POSITIVE = {"id": 2, "name": "False positive"}
 
 STATUS = [TO_REVIEW, CONFIRMED, FALSE_POSITIVE]
+STATUS_NAMES = {s["id"]: s["name"] for s in STATUS}
 
 # Finding lifecycle, as of the project's latest analysis covering the finding
 # (see app.analysis.lifecycle)

@@ -386,5 +386,69 @@ function highlightSelectedCode() {
     });
 }
 
+// ------------ Triage: status changes and comments
 
+/** CSRF token of the page (absent when CSRF protection is disabled). */
+function csrfToken() {
+    const input = document.querySelector('#triage-csrf input[name="csrf_token"]');
+    return input ? input.value : null;
+}
 
+/** Show a status in the findings table: row color and select value. */
+function showStatus(occurenceId, status) {
+    const tr = document.getElementById('occurence-' + occurenceId);
+    if (tr == null) {
+        return;
+    }
+    tr.classList.toggle('confirmed', status == 1);
+    tr.classList.toggle('false-positive', status == 2);
+    const select = tr.querySelector('select[name="status"]');
+    if (select != null) {
+        select.value = status;
+    }
+}
+
+/** Save the triage status of an occurence's finding (recorded in its history). */
+async function saveStatus(occurenceId, status, reason) {
+    const data = new FormData();
+    data.append('status', status);
+    if (reason) {
+        data.append('reason', reason);
+    }
+    const token = csrfToken();
+    if (token) {
+        data.append('csrf_token', token);
+    }
+    showStatus(occurenceId, status);
+    try {
+        const response = await fetch(`/analysis/occurences_table/${occurenceId}/save_status`, {
+            method: 'POST',
+            body: data,
+        });
+        if (!response.ok) {
+            throw new Error(`Status not saved (HTTP ${response.status}).`);
+        }
+    } catch (error) {
+        console.error('Error:', error);
+    }
+}
+
+/** Status form of the details modal: save, then reload the modal (history). */
+async function submitTriageStatus(form, occurenceId) {
+    await saveStatus(occurenceId, form.elements['status'].value, form.elements['reason'].value);
+    ajaxOccurenceDetails(null, occurenceId);
+}
+
+/** Comment form of the details modal: the response is the modal with the new comment
+ * (or the form's errors, with HTTP 400). */
+async function submitComment(form, occurenceId) {
+    try {
+        const response = await fetch(`/analysis/occurence_details/${occurenceId}/comment`, {
+            method: 'POST',
+            body: new FormData(form),
+        });
+        document.getElementById('modal-occurence-details').innerHTML = await response.text();
+    } catch (error) {
+        console.error('Error:', error);
+    }
+}

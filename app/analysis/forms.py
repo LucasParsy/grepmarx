@@ -3,11 +3,11 @@ Copyright (c) 2021 - present Orange Cyberdefense
 """
 
 from flask_wtf import FlaskForm
-from wtforms import SelectMultipleField, TextAreaField, widgets
+from wtforms import SelectChoice, SelectField, SelectMultipleField, TextAreaField, widgets
 from wtforms.fields.simple import HiddenField
-from wtforms.validators import DataRequired
+from wtforms.validators import DataRequired, Length, Optional
 
-from app.constants import IGNORE_LIST
+from app.constants import IGNORE_LIST, STATUS
 
 
 class MultiCheckboxField(SelectMultipleField):
@@ -26,3 +26,18 @@ class ScanForm(FlaskForm):
 class MarkdownDependenciesForm(FlaskForm):
     analysis_id = HiddenField("Analysis id", id="analysis-id", validators=[DataRequired()])
     dependency_column = SelectMultipleField("Dependency", id="dependency")
+
+
+class TriageStatusForm(FlaskForm):
+    """Triage status of a finding, with an optional reason (app.analysis.triage)."""
+
+    status = SelectField(
+        "Status", choices=[SelectChoice(s["id"], s["name"]) for s in STATUS], coerce=int
+    )
+    reason = TextAreaField("Reason", validators=[Optional(), Length(max=2000)])
+
+
+class CommentForm(FlaskForm):
+    """Comment on a finding."""
+
+    text = TextAreaField("Comment", validators=[DataRequired(), Length(max=5000)])

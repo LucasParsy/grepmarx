@@ -23,6 +23,7 @@ from app.constants import (
 from app.rules.models import analysis_to_rule_pack_association_table
 
 if TYPE_CHECKING:
+    from app.base.models import User
     from app.projects.models import Project, Snapshot
     from app.rules.models import RulePack
 
@@ -153,7 +154,50 @@ class Finding(db.Model):
     fixed_in_analysis_id: Mapped[int | None] = mapped_column(
         ForeignKey("Analysis.id", ondelete="SET NULL")
     )
+    # The latest status change came from an agent (cleared when a user sets the status)
+    agent_triaged: Mapped[bool] = mapped_column(default=False)
     detections: Mapped[list[Detection]] = relationship(back_populates="finding")
+    triage_events: Mapped[list[TriageEvent]] = relationship(
+        back_populates="finding", order_by="TriageEvent.id", cascade="all, delete-orphan"
+    )
+    comments: Mapped[list[FindingComment]] = relationship(
+        back_populates="finding", order_by="FindingComment.id", cascade="all, delete-orphan"
+    )
+
+
+class TriageEvent(db.Model):
+    """A change of a finding's triage status."""
+
+    __tablename__ = "TriageEvent"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("Finding.id", ondelete="CASCADE"))
+    finding: Mapped[Finding] = relationship(back_populates="triage_events")
+    created_on: Mapped[datetime] = mapped_column(default=datetime.now)
+    by_agent: Mapped[bool] = mapped_column(default=False)  # an agent acting for the author
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("User.id", ondelete="SET NULL"))
+    author: Mapped[User | None] = relationship()
+    author_name: Mapped[str]
+    old_status: Mapped[int]
+    new_status: Mapped[int]
+    reason: Mapped[str | None]
+    batch_id: Mapped[str | None]
+
+
+class FindingComment(db.Model):
+    """A comment on a finding (app.analysis.triage.add_comment()); authors as TriageEvent."""
+
+    __tablename__ = "FindingComment"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("Finding.id", ondelete="CASCADE"))
+    finding: Mapped[Finding] = relationship(back_populates="comments")
+    created_on: Mapped[datetime] = mapped_column(default=datetime.now)
+    by_agent: Mapped[bool] = mapped_column(default=False)  # an agent acting for the author
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("User.id", ondelete="SET NULL"))
+    author: Mapped[User | None] = relationship()
+    author_name: Mapped[str]
+    text: Mapped[str]
 
 
 class Detection(db.Model):

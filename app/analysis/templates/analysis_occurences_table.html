@@ -50,7 +50,7 @@
             </td>
             <td class="table-status">
                 <select class="form-control" id="status-filter" name="status"
-                    onchange="saveStatus('{{detection.id }}', '{{vulnerability.id}}', this.value)">
+                    onchange="saveStatus('{{ detection.id }}', this.value)">
                     {% for elem in status %}
                     <option value="{{ elem['id'] }}" {% if detection.status==elem['id'] %} selected {% endif %}> {{
                         elem['name'] }}</option>

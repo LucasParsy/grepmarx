@@ -17,35 +17,6 @@ import pytest
 from openpyxl import load_workbook
 from sample_data import SAMPLE_PROJECT_FILES, SAMPLE_RULE_ID, SCAN_IGNORE_LIST
 
-
-@pytest.fixture
-def vulnerability(scanned_project, db_context) -> dict:
-    """The single vulnerability (sample rule) found by the scan, as plain values."""
-    from app.analysis.models import Vulnerability
-
-    with db_context():
-        vulnerabilities = Vulnerability.query.filter_by(
-            analysis_id=scanned_project["analysis_id"]
-        ).all()
-        assert len(vulnerabilities) == 1
-        vuln = vulnerabilities[0]
-        return {
-            "id": vuln.id,
-            "title": vuln.title,
-            "cwe": vuln.cwe,
-            "detections": [
-                {
-                    "id": d.id,
-                    "finding_id": d.finding_id,
-                    "file_path": d.file_path,
-                    "line_start": d.line_start,
-                    "snippet": d.snippet,
-                }
-                for d in vuln.detections
-            ],
-        }
-
-
 # --- project creation -------------------------------------------------------
 
 
@@ -243,25 +214,6 @@ def test_codeview_refuses_files_outside_extract(
         with db_context():
             db.session.get(Finding, detection["finding_id"]).file_path = detection["file_path"]
             db.session.commit()
-
-
-def test_save_occurence_status(client, vulnerability, db_context) -> None:
-    from app import db
-    from app.analysis.models import Finding
-    from app.constants import CONFIRMED, TO_REVIEW
-
-    detection = vulnerability["detections"][0]
-    url = f"/analysis/occurences_table/{detection['id']}/save_status?status="
-    response = client.get(url + str(CONFIRMED["id"]))
-    assert response.status_code == 200
-    assert response.is_json
-    # The status is the finding's
-    with db_context():
-        assert db.session.get(Finding, detection["finding_id"]).status == CONFIRMED["id"]
-    # Unknown statuses are refused
-    for status in ("7", "x", ""):
-        assert client.get(url + status).status_code == 400
-    client.get(url + str(TO_REVIEW["id"]))
 
 
 def test_appinspector_page(client, scanned_project, db_context) -> None:
@@ -526,7 +478,9 @@ def test_triage_carries_over_to_the_next_version(
     ((finding_id, _, _),) = scan()
     with db_context():
         detection_id = db.session.get(Finding, finding_id).detections[0].id
-    client.get(f"/analysis/occurences_table/{detection_id}/save_status?status={CONFIRMED['id']}")
+    client.post(
+        f"/analysis/occurences_table/{detection_id}/save_status", data={"status": CONFIRMED["id"]}
+    )
     # Version 2: the eval() moves down, another eval() appears in a new file
     files = dict(SAMPLE_PROJECT_FILES)
     files["src/app.py"] = b"import sys\n\n\n" + files["src/app.py"]

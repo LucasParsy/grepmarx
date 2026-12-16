@@ -42,6 +42,49 @@
                 <span class="badge badge-lg bg-info">{{ detection.vulnerability.cwe }}</span>
             </a>
             {% endif %}
+            <hr>
+            <h6 class="text-smallcaps">Triage</h6>
+            <form class="triage-status-form" onsubmit="event.preventDefault(); submitTriageStatus(this, '{{ detection.id }}');">
+                {{ status_form.hidden_tag() }}
+                <div class="form-row">
+                    <div class="col-md-3">{{ status_form.status(class="form-control form-control-sm") }}</div>
+                    <div class="col-md-7">{{ status_form.reason(class="form-control form-control-sm", rows=1, placeholder="Reason (optional)") }}</div>
+                    <div class="col-md-2"><button type="submit" class="btn btn-sm btn-primary btn-block">Save</button></div>
+                </div>
+            </form>
+            {% if finding.agent_triaged %}
+            <small class="text-muted"><i class="fas fa-robot"></i> Status set by an agent</small>
+            {% endif %}
+            <ul class="list-unstyled small mt-2 triage-history">
+                {% for event in finding.triage_events | reverse %}
+                <li>
+                    <span class="text-muted">{{ event.created_on.strftime('%Y-%m-%d %H:%M') }}</span>
+                    {% if event.by_agent %}<i class="fas fa-robot" title="Agent"></i>{% endif %}
+                    <b>{{ event.author_name }}</b>:
+                    {{ status_names[event.old_status] }} &rarr; {{ status_names[event.new_status] }}{% if event.reason %}: <i>{{ event.reason }}</i>{% endif %}
+                </li>
+                {% else %}
+                <li class="text-muted">No status change yet.</li>
+                {% endfor %}
+            </ul>
+            <h6 class="text-smallcaps">Comments</h6>
+            {% for comment in finding.comments %}
+            <div class="callout callout-info p-2 mb-2 finding-comment">
+                <small class="text-muted">
+                    {% if comment.by_agent %}<i class="fas fa-robot" title="Agent"></i>{% endif %}
+                    <b>{{ comment.author_name }}</b>, {{ comment.created_on.strftime('%Y-%m-%d %H:%M') }}
+                </small>
+                <p class="mb-0" style="white-space: pre-wrap">{{ comment.text }}</p>
+            </div>
+            {% endfor %}
+            <form class="finding-comment-form" onsubmit="event.preventDefault(); submitComment(this, '{{ detection.id }}');">
+                {{ comment_form.hidden_tag() }}
+                {{ comment_form.text(class="form-control form-control-sm" + (" is-invalid" if comment_form.text.errors else ""), rows=2, placeholder="Add a comment") }}
+                {% for error in comment_form.text.errors %}
+                <div class="invalid-feedback">{{ error }}</div>
+                {% endfor %}
+                <button type="submit" class="btn btn-sm btn-primary mt-1">Comment</button>
+            </form>
         </div>
         <div class="modal-footer">
             {% if detection.vulnerability.references is not none %}
