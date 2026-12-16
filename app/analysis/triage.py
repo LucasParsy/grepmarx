@@ -6,7 +6,9 @@ Triage of SAST findings: status changes, recorded in each finding's history, and
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from app.analysis.models import Finding, FindingComment, TriageEvent
 from app.constants import STATUS_NAMES
@@ -52,6 +54,33 @@ def set_status(
     # event to the session (SQLAlchemy 2.0)
     finding.triage_events.append(event)
     return event
+
+
+def set_status_bulk(
+    findings: Iterable[Finding],
+    status: int,
+    user: User,
+    *,
+    is_agent: bool = False,
+    reason: str | None = None,
+) -> tuple[str, list[TriageEvent]]:
+    """Set the triage status of several findings as one batch
+
+    Returns:
+        The batch id, and the modified findings.
+    """
+    batch_id = uuid4().hex
+    events = [
+        event
+        for finding in findings
+        if (
+            event := set_status(
+                finding, status, user, is_agent=is_agent, reason=reason, batch_id=batch_id
+            )
+        )
+        is not None
+    ]
+    return batch_id, events
 
 
 def add_comment(

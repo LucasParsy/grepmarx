@@ -1,0 +1,257 @@
+"""
+Copyright (c) 2021 - present Orange Cyberdefense
+
+Filtering, grouping and paging of an analysis' SAST results, in the database: the query
+layer of the workbench, meant to be shared with the REST API and MCP tools.
+
+A row is one detection of the analysis, with its finding (triage status, lifecycle state)
+and its vulnerability (rule id, severity); within an analysis, a finding has one detection.
+Filters and groups name the fields of ``FIELDS``.
+
+Filters are JSON-friendly: ``{field: {operator: value}}``, every condition combined with AND::
+
+    {
+        "severity": {"in": ["critical", "high"]},
+        "file": {"not_contains": "test/"},
+        "snippet": {"regex": "eval\\\\("},
+        "status": {"in": [0]},
+    }
+
+Operators: ``in`` (a list of values) on every field; on text fields also ``contains`` /
+``not_contains`` (case-insensitive) and ``regex`` / ``not_regex`` (case-sensitive; ``(?i)``
+at the start makes it insensitive on both SQLite and PostgreSQL). A missing value (no
+snippet) matches the negative operators.
+
+A group is the values of some groupable fields, as ``group_counts()`` returns them
+(``{"vulnerability": "eval", "severity": "low"}``): ``rows()`` and ``select_findings()``
+take one as ``within`` to restrict the filtered rows to that group.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import ColumnElement, Select, case, func, not_, or_, select
+
+from app import db
+from app.analysis.models import Detection, Finding, Vulnerability
+from app.constants import (
+    FINDING_FIXED,
+    FINDING_NEW,
+    FINDING_OPEN,
+    FINDING_REOPENED,
+    SEVERITY_CRITICAL,
+    SEVERITY_HIGH,
+    SEVERITY_INFO,
+    SEVERITY_LOW,
+    SEVERITY_MEDIUM,
+    STATUS,
+)
+
+TEXT = "text"
+ENUM = "enum"
+TEXT_OPERATORS = ("in", "contains", "not_contains", "regex", "not_regex")
+ENUM_OPERATORS = ("in",)
+MAX_GROUP_FIELDS = 3  # main group + 2 subgroup fields, as in the workbench
+MAX_PAGE_SIZE = 5000  # the workbench loads large pages (thousands of rows)
+
+
+class QueryError(ValueError):
+    """Invalid filter, group or paging parameter (the message says which)."""
+
+
+@dataclass(frozen=True)
+class Field:
+    """A field rows can be filtered on and, if ``groupable``, grouped by.
+
+    ``values`` lists the allowed values of an enum field, in their display order (most
+    important first); groups of a text field are sorted alphabetically.
+    """
+
+    column: Any  # model attribute
+    kind: str
+    values: tuple = ()
+    groupable: bool = True
+
+    def order(self) -> ColumnElement:
+        """Sort key of the field's groups: the position in ``values`` (unknown values last),
+        or the value itself."""
+        if not self.values:
+            return self.column
+        return case(
+            {v: i for i, v in enumerate(self.values)}, value=self.column, else_=len(self.values)
+        )
+
+
+FIELDS: dict[str, Field] = {
+    "vulnerability": Field(Vulnerability.title, TEXT),
+    "severity": Field(
+        Vulnerability.severity,
+        ENUM,
+        (SEVERITY_CRITICAL, SEVERITY_HIGH, SEVERITY_MEDIUM, SEVERITY_LOW, SEVERITY_INFO),
+    ),
+    "file": Field(Finding.file_path, TEXT),
+    "snippet": Field(Detection.snippet, TEXT, groupable=False),
+    "status": Field(Finding.status, ENUM, tuple(s["id"] for s in STATUS)),
+    "state": Field(
+        Finding.state, ENUM, (FINDING_NEW, FINDING_REOPENED, FINDING_OPEN, FINDING_FIXED)
+    ),
+    "agent_triaged": Field(Finding.agent_triaged, ENUM, (True, False)),
+}
+
+
+def _field(name: str, *, groupable: bool = False) -> Field:
+    field = FIELDS.get(name)
+    if field is None:
+        raise QueryError(f"unknown field {name!r}")
+    if groupable and not field.groupable:
+        raise QueryError(f"field {name!r} can't be grouped by")
+    return field
+
+
+def _check_value(name: str, field: Field, value: Any) -> None:
+    if field.kind == ENUM:
+        # bool is an int: compare types too, so that True isn't status 1
+        if not any(value == v and type(value) is type(v) for v in field.values):
+            raise QueryError(f"invalid value {value!r} for {name!r}")
+    elif not isinstance(value, str):
+        raise QueryError(f"{name!r} values are strings")
+
+
+def _condition(name: str, field: Field, operator: str, value: Any) -> ColumnElement[bool]:
+    """SQL condition of one filter operator on a field."""
+    operators = TEXT_OPERATORS if field.kind == TEXT else ENUM_OPERATORS
+    if operator not in operators:
+        raise QueryError(f"operator {operator!r} isn't valid for {name!r} ({', '.join(operators)})")
+    column = field.column
+    if operator == "in":
+        if not isinstance(value, list) or not value:
+            raise QueryError(f"{name!r} 'in' takes a non-empty list")
+        for v in value:
+            _check_value(name, field, v)
+        return column.in_(value)
+    if not isinstance(value, str) or not value:
+        raise QueryError(f"{name!r} {operator!r} takes a non-empty string")
+    if operator.endswith("regex"):
+        try:
+            re.compile(value)
+        except re.error as error:
+            raise QueryError(f"invalid regex for {name!r}: {error}") from None
+        matched = column.regexp_match(value)
+    else:
+        matched = column.icontains(value, autoescape=True)
+    if operator.startswith("not_"):
+        return or_(column.is_(None), not_(matched))
+    return matched
+
+
+def filter_conditions(filters: dict | None) -> list[ColumnElement[bool]]:
+    """SQL conditions of a filter dict (format in the module docstring)."""
+    if not filters:
+        return []
+    if not isinstance(filters, dict):
+        raise QueryError("filters are a {field: {operator: value}} object")
+    conditions = []
+    for name, operators in filters.items():
+        field = _field(name)
+        if not isinstance(operators, dict) or not operators:
+            raise QueryError(f"filter of {name!r} is an {{operator: value}} object")
+        for operator, value in operators.items():
+            conditions.append(_condition(name, field, operator, value))
+    return conditions
+
+
+def group_conditions(within: dict | None) -> list[ColumnElement[bool]]:
+    """SQL conditions restricting rows to a group: ``{field: value}``."""
+    if not within:
+        return []
+    if not isinstance(within, dict):
+        raise QueryError("a group is a {field: value} object")
+    conditions = []
+    for name, value in within.items():
+        field = _field(name, groupable=True)
+        if value is None:
+            conditions.append(field.column.is_(None))
+        else:
+            _check_value(name, field, value)
+            conditions.append(field.column == value)
+    return conditions
+
+
+def _filtered(
+    statement: Select, analysis_id: int, filters: dict | None, within: dict | None
+) -> Select:
+    """Add the analysis' detections, their finding and vulnerability, the filters and the
+    group to a select."""
+    return (
+        statement.select_from(Detection)
+        .join(Detection.vulnerability)
+        .join(Detection.finding)
+        .where(
+            Vulnerability.analysis_id == analysis_id,
+            *filter_conditions(filters),
+            *group_conditions(within),
+        )
+    )
+
+
+def group_counts(
+    analysis_id: int,
+    by: Sequence[str],
+    filters: dict | None = None,
+    within: dict | None = None,
+) -> list[dict[str, Any]]:
+    """Groups of the filtered rows. For UI grouping.
+
+    Returns:
+        ``[{"values": {field: value}, "count": rows}]``, sorted by field.
+    """
+    if not by or len(by) > MAX_GROUP_FIELDS or len(set(by)) != len(by):
+        raise QueryError(f"group by 1 to {MAX_GROUP_FIELDS} distinct fields")
+    fields = [_field(name, groupable=True) for name in by]
+    columns = [f.column for f in fields]
+    statement = _filtered(select(*columns, func.count(Detection.id)), analysis_id, filters, within)
+    statement = statement.group_by(*columns).order_by(*(f.order() for f in fields))
+    return [
+        {"values": dict(zip(by, row[:-1], strict=True)), "count": row[-1]}
+        for row in db.session.execute(statement)
+    ]
+
+
+def rows(
+    analysis_id: int,
+    filters: dict | None = None,
+    within: dict | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> tuple[int, list[Detection]]:
+    """paged filtered rows (of a group, if given), filtered by severity. For UI subgroup.
+
+    Returns:
+        The number of rows matching, and the page's detections.
+    """
+    if offset < 0 or not 0 < limit <= MAX_PAGE_SIZE:
+        raise QueryError(f"offset >= 0 and 1 <= limit <= {MAX_PAGE_SIZE}")
+    total = db.session.scalar(
+        _filtered(select(func.count(Detection.id)), analysis_id, filters, within)
+    )
+    statement = _filtered(select(Detection), analysis_id, filters, within).order_by(
+        FIELDS["severity"].order(),
+        Vulnerability.title,
+        Finding.file_path,
+        Detection.line_start,
+        Detection.id,
+    )
+    page = db.session.scalars(statement.offset(offset).limit(limit)).all()
+    return total, list(page)
+
+
+def select_findings(
+    analysis_id: int, filters: dict | None = None, within: dict | None = None
+) -> list[Finding]:
+    """Findings of the filtered rows (of a group, if given), unpaged. For MCP/API"""
+    statement = _filtered(select(Finding), analysis_id, filters, within).order_by(Finding.id)
+    return list(db.session.scalars(statement).unique())
