@@ -4,12 +4,17 @@ Copyright (c) 2021 - present Orange Cyberdefense
 
 import os
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, DateTime, Integer, String
-from sqlalchemy.sql.schema import ForeignKey
+from sqlalchemy import ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app import db
 from app.constants import EXTRACT_FOLDER_NAME, PROJECTS_SRC_PATH, SNAPSHOTS_FOLDER, STATUS_NEW
+
+if TYPE_CHECKING:
+    from app.analysis.models import Analysis, Finding
+    from app.base.models import Team, User
 
 
 class Project(db.Model):
@@ -21,20 +26,23 @@ class Project(db.Model):
 
     __tablename__ = "Project"
 
-    id = Column(Integer, primary_key=True)
-    name = Column(String)
-    occurences_count = Column(Integer, default=0)
-    risk_level = Column(Integer, default=0)
-    creator_id = db.Column(db.Integer, db.ForeignKey("User.id"), nullable=False)
-    creator = db.relationship("User", backref=db.backref("projects", lazy=True))
-    snapshots = db.relationship(
-        "Snapshot",
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None]
+    occurences_count: Mapped[int | None] = mapped_column(default=0)
+    risk_level: Mapped[int | None] = mapped_column(default=0)
+    creator_id: Mapped[int] = mapped_column(ForeignKey("User.id"))
+    creator: Mapped[User] = relationship(back_populates="projects")
+    snapshots: Mapped[list[Snapshot]] = relationship(
         back_populates="project",
         order_by="Snapshot.id",
         cascade="all, delete-orphan",
     )
+    findings: Mapped[list[Finding]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    teams: Mapped[list[Team]] = relationship(secondary="team_projets", back_populates="projects")
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<Project {self.id}>"
 
     @property
@@ -47,7 +55,7 @@ class Project(db.Model):
         return self.snapshots[-1] if self.snapshots else None
 
     @property
-    def latest_analysis(self):
+    def latest_analysis(self) -> Analysis | None:
         """Latest analysis of the latest snapshot (None before the first scan)."""
         snapshot = self.latest_snapshot
         return snapshot.latest_analysis if snapshot else None
@@ -75,33 +83,29 @@ class Snapshot(db.Model):
 
     __tablename__ = "Snapshot"
 
-    id = Column(Integer, primary_key=True)
-    project_id = Column(Integer, ForeignKey("Project.id"), nullable=False)
-    project = db.relationship("Project", back_populates="snapshots")
-    created_on = Column(DateTime, nullable=False, default=datetime.now)
-    creator_id = Column(Integer, ForeignKey("User.id"), nullable=True)
-    creator = db.relationship("User")
-    archive_filename = Column(String)
-    archive_sha256sum = Column(String)
-    commit_sha = Column(String)
-    lines_count = db.relationship(
-        "ProjectLinesCount",
-        uselist=False,
-        back_populates="snapshot",
-        cascade="all, delete-orphan",
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("Project.id"))
+    project: Mapped[Project] = relationship(back_populates="snapshots")
+    created_on: Mapped[datetime] = mapped_column(default=datetime.now)
+    creator_id: Mapped[int | None] = mapped_column(ForeignKey("User.id"))
+    creator: Mapped[User | None] = relationship()
+    archive_filename: Mapped[str | None]
+    archive_sha256sum: Mapped[str | None]
+    commit_sha: Mapped[str | None]
+    lines_count: Mapped[ProjectLinesCount | None] = relationship(
+        back_populates="snapshot", cascade="all, delete-orphan"
     )
-    analyses = db.relationship(
-        "Analysis",
+    analyses: Mapped[list[Analysis]] = relationship(
         back_populates="snapshot",
         order_by="Analysis.id",
         cascade="all, delete-orphan",
     )
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<Snapshot {self.id} of project {self.project_id}>"
 
     @property
-    def latest_analysis(self):
+    def latest_analysis(self) -> Analysis | None:
         return self.analyses[-1] if self.analyses else None
 
     @property
@@ -123,30 +127,32 @@ class Snapshot(db.Model):
 class ProjectLinesCount(db.Model):
     __tablename__ = "ProjectLinesCount"
 
-    id = Column("id", Integer, primary_key=True)
-    total_file_count = Column(Integer)
-    total_line_count = Column(Integer)
-    total_blank_count = Column(Integer)
-    total_comment_count = Column(Integer)
-    total_code_count = Column(Integer)
-    total_complexity_count = Column(Integer)
-    snapshot_id = Column(Integer, ForeignKey("Snapshot.id"), nullable=False)
-    snapshot = db.relationship("Snapshot", back_populates="lines_count")
+    id: Mapped[int] = mapped_column(primary_key=True)
+    total_file_count: Mapped[int | None]
+    total_line_count: Mapped[int | None]
+    total_blank_count: Mapped[int | None]
+    total_comment_count: Mapped[int | None]
+    total_code_count: Mapped[int | None]
+    total_complexity_count: Mapped[int | None]
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("Snapshot.id"))
+    snapshot: Mapped[Snapshot] = relationship(back_populates="lines_count")
+    language_lines_counts: Mapped[list[LanguageLinesCount]] = relationship(
+        back_populates="project_lines_count", cascade="all, delete-orphan"
+    )
 
 
 class LanguageLinesCount(db.Model):
     __tablename__ = "LanguageLinesCount"
 
-    id = Column("id", Integer, primary_key=True)
-    language = Column(String)
-    file_count = Column(Integer)
-    line_count = Column(Integer)
-    blank_count = Column(Integer)
-    comment_count = Column(Integer)
-    code_count = Column(Integer)
-    complexity_count = Column(Integer)
-    project_lines_count_id = Column(Integer, ForeignKey("ProjectLinesCount.id"), nullable=False)
-    project_lines_count = db.relationship(
-        "ProjectLinesCount",
-        backref=db.backref("language_lines_counts", lazy=True, cascade="all, delete-orphan"),
+    id: Mapped[int] = mapped_column(primary_key=True)
+    language: Mapped[str | None]
+    file_count: Mapped[int | None]
+    line_count: Mapped[int | None]
+    blank_count: Mapped[int | None]
+    comment_count: Mapped[int | None]
+    code_count: Mapped[int | None]
+    complexity_count: Mapped[int | None]
+    project_lines_count_id: Mapped[int] = mapped_column(ForeignKey("ProjectLinesCount.id"))
+    project_lines_count: Mapped[ProjectLinesCount] = relationship(
+        back_populates="language_lines_counts"
     )

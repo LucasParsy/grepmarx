@@ -2,7 +2,7 @@
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
-from sqlalchemy import Boolean, Column, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app import db
 
@@ -10,19 +10,19 @@ from app import db
 class LdapConfiguration(db.Model):
     __tablename__ = "LdapConfiguration"
 
-    id = Column(Integer, primary_key=True)
-    ldap_activated = Column(Boolean, nullable=False)
-    server_host = Column(String, nullable=True)
-    server_port = Column(Integer, nullable=True)
-    use_tls = Column(Boolean, nullable=True)
-    cacert_path = Column(String, nullable=True)
-    users_approval = Column(Boolean, nullable=True)
-    bind_dn = Column(String, nullable=True)
-    bind_password = Column(String, nullable=True)
-    base_dn = Column(String, nullable=True)
-    users_dn = Column(String, nullable=True)
-    groups_dn = Column(String, nullable=True)
-    user_rdn_attr = Column(String, nullable=True)
-    user_login_attr = Column(String, nullable=True)
-    user_object_filter = Column(String, nullable=True)
-    group_object_filter = Column(String, nullable=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ldap_activated: Mapped[bool]
+    server_host: Mapped[str | None]
+    server_port: Mapped[int | None]
+    use_tls: Mapped[bool | None]
+    cacert_path: Mapped[str | None]
+    users_approval: Mapped[bool | None]
+    bind_dn: Mapped[str | None]
+    bind_password: Mapped[str | None]
+    base_dn: Mapped[str | None]
+    users_dn: Mapped[str | None]
+    groups_dn: Mapped[str | None]
+    user_rdn_attr: Mapped[str | None]
+    user_login_attr: Mapped[str | None]
+    user_object_filter: Mapped[str | None]
+    group_object_filter: Mapped[str | None]

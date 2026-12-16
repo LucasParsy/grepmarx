@@ -3,12 +3,19 @@ Copyright (c) 2019 - present AppSeed.us
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
+from typing import TYPE_CHECKING, Any
+
+from flask import Request
 from flask_login import UserMixin
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, LargeBinary, String, Table
+from sqlalchemy import Column, ForeignKey, Integer, LargeBinary, Table
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app import db, login_manager
 from app.base.util import hash_pass
 from app.constants import AUTH_LOCAL, ROLE_USER
+
+if TYPE_CHECKING:
+    from app.projects.models import Project
 
 team_members_association = Table(
     "team_members",
@@ -28,17 +35,22 @@ team_projet_association = Table(
 class User(db.Model, UserMixin):
     __tablename__ = "User"
 
-    id = Column(Integer, primary_key=True)
-    username = Column(String)
-    first_name = Column(String)
-    last_name = Column(String)
-    role = Column(String, default=ROLE_USER)
-    local = Column(Boolean, default=AUTH_LOCAL)
-    email = Column(String, unique=True)
-    password = Column(LargeBinary)
-    dark_theme = Column(Boolean, default=False)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str | None]
+    first_name: Mapped[str | None]
+    last_name: Mapped[str | None]
+    role: Mapped[str | None] = mapped_column(default=ROLE_USER)
+    local: Mapped[bool | None] = mapped_column(default=AUTH_LOCAL)
+    email: Mapped[str | None] = mapped_column(unique=True)
+    password: Mapped[bytes | None] = mapped_column(LargeBinary)
+    dark_theme: Mapped[bool | None] = mapped_column(default=False)
+    # Projects created by the user, and teams the user belongs to
+    projects: Mapped[list[Project]] = relationship(back_populates="creator")
+    teams: Mapped[list[Team]] = relationship(
+        secondary=team_members_association, back_populates="members"
+    )
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         for property, value in kwargs.items():
             # depending on whether value is an iterable or not, we must
             # unpack it's value (when **kwargs is request.form, some values
@@ -52,28 +64,32 @@ class User(db.Model, UserMixin):
 
             setattr(self, property, value)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<User(username={self.username})>"
 
 
 class Team(db.Model):
     __tablename__ = "Team"
 
-    id = Column(Integer, primary_key=True)
-    name = Column(String)
-    creator = Column(String)
-    user_id = db.Column(Integer, db.ForeignKey("User.id"))
-    members = db.relationship("User", secondary=team_members_association, backref="team_members")
-    projects = db.relationship("Project", secondary=team_projet_association, backref="projets")
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None]
+    creator: Mapped[str | None]
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("User.id"))
+    members: Mapped[list[User]] = relationship(
+        secondary=team_members_association, back_populates="teams"
+    )
+    projects: Mapped[list[Project]] = relationship(
+        secondary=team_projet_association, back_populates="teams"
+    )
 
 
 @login_manager.user_loader
-def user_loader(id):
+def user_loader(id: str) -> User | None:
     return User.query.filter_by(id=id).first()
 
 
 @login_manager.request_loader
-def request_loader(request):
+def request_loader(request: Request) -> User | None:
     username = request.form.get("username")
     user = User.query.filter_by(username=username).first()
     return user if user else None

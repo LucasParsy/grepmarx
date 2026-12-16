@@ -2,10 +2,16 @@
 Copyright (c) 2021 - present Orange Cyberdefense
 """
 
-from sqlalchemy import Column, ForeignKey, Integer, String, Table
-from sqlalchemy.sql.sqltypes import DateTime
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Column, ForeignKey, Integer, Table
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app import db
+
+if TYPE_CHECKING:
+    from app.analysis.models import Analysis
 
 rule_to_supported_language_association_table = Table(
     "RuleToSupportedLanguageAssociation",
@@ -39,82 +45,68 @@ rule_pack_to_supported_language_association_table = Table(
 class Rule(db.Model):
     __tablename__ = "Rule"
 
-    id = Column("id", Integer, primary_key=True)
-    title = Column(String)
-    category = Column(String)
-    severity = Column(String)
-    likelihood = Column(String)
-    impact = Column(String)
-    confidence = Column(String)
-    file_path = Column(String)
-    cwe = Column(String)
-    owasp = Column(String)
-    repository_id = db.Column(db.Integer, db.ForeignKey("RuleRepository.id"), nullable=True)
-    repository = db.relationship(
-        "RuleRepository",
-        backref=db.backref("rules", lazy=True, cascade="all, delete-orphan"),
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str | None]
+    category: Mapped[str | None]
+    severity: Mapped[str | None]
+    likelihood: Mapped[str | None]
+    impact: Mapped[str | None]
+    confidence: Mapped[str | None]
+    file_path: Mapped[str | None]
+    cwe: Mapped[str | None]
+    owasp: Mapped[str | None]
+    repository_id: Mapped[int | None] = mapped_column(ForeignKey("RuleRepository.id"))
+    repository: Mapped[RuleRepository | None] = relationship(back_populates="rules")
+    languages: Mapped[list[SupportedLanguage]] = relationship(
+        secondary=rule_to_supported_language_association_table, back_populates="rules"
     )
-    languages = db.relationship(
-        "SupportedLanguage",
-        secondary=rule_to_supported_language_association_table,
-        back_populates="rules",
-    )
-    rule_packs = db.relationship(
-        "RulePack",
-        secondary=rule_to_rule_pack_association_table,
-        back_populates="rules",
+    rule_packs: Mapped[list[RulePack]] = relationship(
+        secondary=rule_to_rule_pack_association_table, back_populates="rules"
     )
 
 
 class RulePack(db.Model):
     __tablename__ = "RulePack"
 
-    id = Column("id", Integer, primary_key=True)
-    name = Column(String, unique=True)
-    description = Column(String)
-    analyzes = db.relationship(
-        "Analysis",
-        secondary=analysis_to_rule_pack_association_table,
-        back_populates="rule_packs",
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(unique=True)
+    description: Mapped[str | None]
+    analyzes: Mapped[list[Analysis]] = relationship(
+        secondary=analysis_to_rule_pack_association_table, back_populates="rule_packs"
     )
-    languages = db.relationship(
-        "SupportedLanguage",
-        secondary=rule_pack_to_supported_language_association_table,
-        back_populates="rule_packs",
+    languages: Mapped[list[SupportedLanguage]] = relationship(
+        secondary=rule_pack_to_supported_language_association_table, back_populates="rule_packs"
     )
-    rules = db.relationship(
-        "Rule",
-        secondary=rule_to_rule_pack_association_table,
-        back_populates="rule_packs",
+    rules: Mapped[list[Rule]] = relationship(
+        secondary=rule_to_rule_pack_association_table, back_populates="rule_packs"
     )
 
 
 class RuleRepository(db.Model):
     __tablename__ = "RuleRepository"
 
-    id = Column("id", Integer, primary_key=True)
-    name = Column(String, unique=True)
-    description = Column(String)
-    uri = Column(String)
-    last_update_on = Column(DateTime())
-    username = Column(String)
-    token = Column(String)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(unique=True)
+    description: Mapped[str | None]
+    uri: Mapped[str | None]
+    last_update_on: Mapped[datetime | None]
+    username: Mapped[str | None]
+    token: Mapped[str | None]
+    rules: Mapped[list[Rule]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
 
 
 class SupportedLanguage(db.Model):
     __tablename__ = "SupportedLanguage"
 
-    id = Column("id", Integer, primary_key=True)
-    name = Column(String, unique=True)
-    shortname = Column(String, unique=True)
-    extensions = Column(String)
-    rule_packs = db.relationship(
-        "RulePack",
-        secondary=rule_pack_to_supported_language_association_table,
-        back_populates="languages",
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(unique=True)
+    shortname: Mapped[str | None] = mapped_column(unique=True)
+    extensions: Mapped[str | None]
+    rule_packs: Mapped[list[RulePack]] = relationship(
+        secondary=rule_pack_to_supported_language_association_table, back_populates="languages"
     )
-    rules = db.relationship(
-        "Rule",
-        secondary=rule_to_supported_language_association_table,
-        back_populates="languages",
+    rules: Mapped[list[Rule]] = relationship(
+        secondary=rule_to_supported_language_association_table, back_populates="languages"
     )
