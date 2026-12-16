@@ -11,6 +11,7 @@ from app.constants import (
     ANALYSES_FOLDER,
     ANALYSIS_RULES_FOLDER,
     EXPORT_FOLDER_NAME,
+    FINDING_NEW,
     RESULT_FOLDER,
     SCAN_LOG_FILENAME,
     STATUS_NEW,
@@ -52,6 +53,14 @@ class Analysis(db.Model):
     ignore_paths = Column(String)
     ignore_filenames = Column(String)
     task_id = Column(String)
+    # Ids of the rules SAST ran with (NULL: no SAST), and whether some files were left
+    # unscanned (opengrep timeouts): what the analysis covers, to tell fixed findings
+    sast_rule_ids = Column(JSON)
+    sast_incomplete = Column(Boolean, nullable=False, default=False)
+    # Findings first detected by this analysis, and findings it no longer detects
+    # (app.analysis.lifecycle; NULL while the analysis runs)
+    new_findings_count = Column(Integer)
+    fixed_findings_count = Column(Integer)
 
     @property
     def project(self):
@@ -130,6 +139,12 @@ class Finding(db.Model):
     rule_id = Column(String, nullable=False)
     file_path = Column(String, nullable=False)
     status = Column(Integer, nullable=False, default=TO_REVIEW["id"])
+    # Lifecycle (app.analysis.lifecycle): state, and the analyses that first / last detected
+    # the finding and that found it fixed
+    state = Column(String, nullable=False, default=FINDING_NEW)
+    first_seen_analysis_id = Column(Integer, ForeignKey("Analysis.id", ondelete="SET NULL"))
+    last_seen_analysis_id = Column(Integer, ForeignKey("Analysis.id", ondelete="SET NULL"))
+    fixed_in_analysis_id = Column(Integer, ForeignKey("Analysis.id", ondelete="SET NULL"))
     detections = db.relationship("Detection", back_populates="finding")
 
 

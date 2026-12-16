@@ -18,6 +18,9 @@
                 {{ loop.index }}
             </td>
             <td onclick="ajaxOccurenceCode(this, '{{ detection.id }}')">
+                {% if detection.finding.state == "new" %}
+                <span class="badge bg-primary float-right ml-1 finding-new" title="First detected by this analysis">New</span>
+                {% endif %}
                 <span class="text-monospace text-sm occurence-snippet">
                     {{ detection.snippet }}
                 </span>

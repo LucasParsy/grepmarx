@@ -25,6 +25,7 @@ from app.analysis.detections import (
     clean_report_paths,
     opengrep_json_to_detections,
 )
+from app.analysis.lifecycle import is_ignored, parse_ignore_list
 from app.analysis.models import (
     Analysis,
     AppInspector,
@@ -195,12 +196,6 @@ def stop_analysis(analysis):
 ##
 
 
-def parse_ignore_list(ignore_string):
-    if not ignore_string:
-        return set()
-    return {p.strip() for p in re.split(r"[,\n]", ignore_string) if p.strip()}
-
-
 def remove_ignored_files(files_paths, ignore, scan_path):
     """Args:
     files_paths (list): on-disk paths of the files to filter
@@ -209,12 +204,11 @@ def remove_ignored_files(files_paths, ignore, scan_path):
     """
     if not ignore:
         return files_paths
-    result = []
-    for path in files_paths:
-        rel_path = "/" + os.path.relpath(path, scan_path).replace(os.sep, "/")
-        if not any(pattern in rel_path for pattern in ignore):
-            result.append(path)
-    return result
+    return [
+        path
+        for path in files_paths
+        if not is_ignored(os.path.relpath(path, scan_path).replace(os.sep, "/"), ignore)
+    ]
 
 
 def sast_scan(
@@ -288,6 +282,7 @@ def sast_scan(
             assign_fingerprints(records, scan_path)
             load_sast_scan_results(analysis, records)
     current_app.logger.info("[Analysis %i] SAST scan (opengrep) finished", analysis.id)
+    analysis.sast_incomplete = timed_out_chunks > 0
     if timed_out_chunks:
         return [
             (
@@ -483,6 +478,9 @@ def import_rules(analysis: Analysis, rule_folder: str) -> None:
             targets[src][os.path.join(rule_folder, name)] = c_rule.title
     for src, rules in targets.items():
         copy_rules(src, rules)
+    analysis.sast_rule_ids = sorted(
+        {rule_id for rules in targets.values() for rule_id in rules.values()}
+    )
     current_app.logger.info(
         "[Analysis %i] %i rules copied from %i rule files to %s",
         analysis.id,

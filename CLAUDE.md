@@ -65,7 +65,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 105 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 117 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -111,6 +111,14 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   analyses must call `remove_orphan_findings()` (findings no analysis detects any more).
   Workbench URLs (`/analysis/codeview/<id>`, `occurence_details`, `save_status`) take detection
   ids.
+- Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),
+  first / last seen and fixed-in analyses, `Analysis.new_findings_count` / `fixed_findings_count`
+  are recomputed from all the project's analyses by `update_lifecycle()`, which
+  `update_project_summary()` calls. An analysis fixes a finding only if it *covers* it: finished,
+  SAST ran completely (`sast_rule_ids` set, `sast_incomplete` false), the rule was in
+  `sast_rule_ids` and the file isn't in the analysis' ignore list. Only SAST analyses count: the
+  first one is the starting point (its findings are "open", though counted as new). Badges in
+  the UI show `Finding.state` (the current state), the single source of truth.
 - Project status: `STATUS_FINISHED = 1`, `STATUS_ANALYZING = 2`. Unauthenticated
   requests get a 403 page, not a redirect. `User.role` is a string ("0"/"1").
 - PostgreSQL: keep **psycopg2** and name it in URLs (`postgresql+psycopg2://`).

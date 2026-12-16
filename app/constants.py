@@ -62,6 +62,13 @@ FALSE_POSITIVE = {"id": 2, "name": "False positive"}
 
 STATUS = [TO_REVIEW, CONFIRMED, FALSE_POSITIVE]
 
+# Finding lifecycle, as of the project's latest analysis covering the finding
+# (see app.analysis.lifecycle)
+FINDING_NEW = "new"  # first detected by that analysis
+FINDING_OPEN = "open"  # detected by that analysis and an earlier one
+FINDING_FIXED = "fixed"  # no longer detected
+FINDING_REOPENED = "reopened"  # detected again after being fixed
+
 # Rule constants
 
 SEVERITY_CRITICAL = "critical"

@@ -17,6 +17,7 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from app import db
+from app.analysis.lifecycle import update_lifecycle
 from app.base.models import Team, User
 from app.constants import (
     ROLE_ADMIN,
@@ -81,7 +82,8 @@ def remove_orphan_findings(project: Project) -> None:
 
 
 def update_project_summary(project: Project) -> None:
-    """Set the project's ``occurences_count`` and ``risk_level`` from its latest analysis."""
+    """Set the project's ``occurences_count`` and ``risk_level`` and update findings status."""
+    update_lifecycle(project)
     analysis = project.latest_analysis
     project.occurences_count = count_occurences(analysis) if analysis else 0
     project.risk_level = calculate_risk_level(analysis) if analysis else 0

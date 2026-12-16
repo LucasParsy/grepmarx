@@ -441,6 +441,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                                     <th>Analysis</th>
                                     <th>Status</th>
                                     <th>Findings</th>
+                                    <th title="Findings first detected by this analysis / no longer detected">Changes</th>
                                     <th>Vulnerable dependencies</th>
                                     <th>Actions</th>
                                 </tr>
@@ -499,6 +500,14 @@ that could compromise the confidentiality, integrity, or availability of the sys
                                         {% if count %}<span class="badge bg-{{ color }}" title="{{ severity | capitalize }}">{{ count }}</span>{% endif %}
                                         {% endfor %}
                                     </td>
+                                    <td class="align-middle text-nowrap">
+                                        {% if analysis.new_findings_count is not none %}
+                                        <span class="{{ 'text-primary' if analysis.new_findings_count else 'text-muted' }}" title="Findings first detected by this analysis">+{{ analysis.new_findings_count }} new</span>
+                                        {% endif %}
+                                        {% if analysis.fixed_findings_count is not none %}
+                                        / <span class="{{ 'text-success' if analysis.fixed_findings_count else 'text-muted' }}" title="Findings no longer detected">&minus;{{ analysis.fixed_findings_count }} fixed</span>
+                                        {% endif %}
+                                    </td>
                                     <td class="align-middle">{{ analysis.vulnerable_dependencies | length }}</td>
                                     <td class="align-middle text-nowrap">
                                         {% if analysis.status != 2 %}
@@ -531,7 +540,7 @@ that could compromise the confidentiality, integrity, or availability of the sys
                                         {% endif %}
                                     </td>
                                     {% else %}
-                                    <td colspan="5" class="align-middle text-muted">
+                                    <td colspan="6" class="align-middle text-muted">
                                         Not scanned
                                         {% if snapshot == project.latest_snapshot %}
                                         &mdash; <a href="/analysis/scans/new/{{ project.id }}">scan now</a>

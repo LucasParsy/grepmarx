@@ -541,6 +541,15 @@ def test_triage_carries_over_to_the_next_version(
     assert (finding_id, "src/app.py", CONFIRMED["id"]) in second
     assert len(second) == 2
     assert [status for _, path, status in second if path == "src/new.py"] == [TO_REVIEW["id"]]
+    # Lifecycle: the moved finding is open, the other one new; the history shows "+1 new"
+    with db_context():
+        project = db.session.get(Project, project_id)
+        states = {f.file_path: f.state for f in project.findings}
+        assert states == {"src/app.py": "open", "src/new.py": "new"}
+        latest = project.latest_analysis
+        assert (latest.new_findings_count, latest.fixed_findings_count) == (1, 0)
+        assert latest.sast_rule_ids and not latest.sast_incomplete
+    assert "+1 new" in client.get(f"/projects/{project_id}").get_data(as_text=True)
     # Deleting the second analysis removes the finding only it detected
     with db_context():
         project = db.session.get(Project, project_id)
