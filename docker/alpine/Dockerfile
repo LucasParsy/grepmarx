@@ -1,6 +1,7 @@
 # Grepmarx single-container image (Alpine).
 #
 # Stages:
+#   frontend  build of the page scripts (TypeScript, Vite): Node only at build time
 #   base  runtime + scan toolchain (opengrep, depscan/cdxgen, AppInspector, scc), redis, postgresql
 #   dev   VS Code devcontainer: non-root user, sudo, Claude Code deps; the source is bind-mounted
 #   app   self-contained image: redis + postgresql + gunicorn + celery under supervisord
@@ -12,6 +13,15 @@
 ARG PYTHON_VERSION=3.15
 ARG ALPINE_VERSION=3.23
 
+FROM node:24-alpine AS frontend
+WORKDIR /build
+COPY package.json package-lock.json tsconfig.json vite.config.ts ./
+RUN npm ci --no-audit --no-fund
+COPY frontend frontend
+RUN npm run build
+
+
+############################################################################
 FROM python:${PYTHON_VERSION}-alpine${ALPINE_VERSION} AS base
 
 ARG TARGETARCH
@@ -113,6 +123,7 @@ RUN apk add --no-cache su-exec \
 WORKDIR /opt/grepmarx
 COPY run.py gunicorn-cfg.py ./
 COPY app app
+COPY --from=frontend /build/app/base/static/dist app/base/static/dist
 COPY migrations migrations
 # Project sources / rules live in the state volume
 RUN ln -s /var/lib/grepmarx/data data \

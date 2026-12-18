@@ -156,6 +156,18 @@ $ sudo apt install -y dotnet-runtime-8.0
 
 Make sure nodejs version is between 20.X and 26.X, otherwise cdxgen will fail.
 
+> Build the page scripts
+
+The page scripts are written in TypeScript (`frontend/src/`) and bundled by Vite into
+`app/base/static/dist/` (Node.js and npm are only needed for this build):
+
+```bash
+$ npm ci
+$ npm run build
+```
+
+While developing, `npm run watch` rebuilds on every change.
+
 > Download the vulnerability database used by the dependency scan (SCA)
 
 depscan stores its vulnerability database in `VDB_HOME` (default for grepmarx: `data/vdb`, relative to
@@ -224,6 +236,7 @@ real dependency scan (depscan) test needs an already downloaded vulnerability da
 
 ```bash
 $ pip install -r requirements-dev.txt
+$ npm ci                  # frontend toolchain: the suite rebuilds the page scripts when they changed
 $ pytest                  # temporary SQLite database
 $ pytest --db postgres    # temporary PostgreSQL database (server given by GREPMARX_TEST_PG_URL)
 $ pytest --run-network    # also run the tests needing internet access (git clone)

@@ -66,4 +66,9 @@ def create_app(config):
     # Configure DB
     configure_database(app)
 
+    # Script tags of the frontend bundles (Vite build)
+    from app.base.vite import vite_asset
+
+    app.jinja_env.globals["vite_asset"] = vite_asset
+
     return app

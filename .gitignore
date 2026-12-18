@@ -32,8 +32,11 @@ _templates
 
 # javascript
 package-lock.json
+!/package-lock.json
 !tools/ui-check/package-lock.json
 node_modules/
+# frontend build (npm run build)
+app/base/static/dist/
 .vscode/symbols.json
 .vscode/settings.json
 

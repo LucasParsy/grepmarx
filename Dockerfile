@@ -1,3 +1,11 @@
+# Frontend bundles (frontend/src/*.ts → app/base/static/dist/): Node is only needed here
+FROM node:24-alpine AS frontend
+WORKDIR /build
+COPY package.json package-lock.json tsconfig.json vite.config.ts ./
+RUN npm ci --no-audit --no-fund
+COPY frontend frontend
+RUN npm run build
+
 FROM nikolaik/python-nodejs:python3.15-nodejs26-slim
 
 WORKDIR /opt/grepmarx
@@ -16,6 +24,7 @@ COPY entrypoint.sh run.py gunicorn-cfg.py requirements.txt requirements-pgsql.tx
 COPY .env-docker .env
 COPY nginx nginx
 COPY app app
+COPY --from=frontend /build/app/base/static/dist app/base/static/dist
 COPY migrations migrations
 RUN mkdir data
 

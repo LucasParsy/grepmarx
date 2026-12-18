@@ -77,7 +77,7 @@
 <script type="text/javascript" src="/static/assets/plugins/split/split.min.js"></script>
 <script type="text/javascript" src="/static/assets/plugins/enlighterjs/enlighterjs.min.js"></script>
 <script type="text/javascript" src="/static/assets/plugins/mark/mark.min.js"></script>
-<script type="text/javascript" src="/static/assets/js/grepmarx-workbench.js"></script>
+{{ vite_asset("src/workbench.ts") }}
 <script type="text/javascript">
     // Workbench special display: activate the mini-sidebar and remove header/footer
     document.body.classList.add("sidebar-mini");
@@ -85,7 +85,10 @@
     document.getElementsByClassName("main-header")[0].remove();
     document.getElementsByClassName("main-footer")[0].remove();
     // Init : show the code of the first occurence and occurences of the first vulnerability
-    ajaxOccurenceCode(null, '{{ vulnerabilities[0].detections[0].id }}');
-    ajaxOccurencesTable(null, '{{ vulnerabilities[0].id }}');
+    // (after DOMContentLoaded: the workbench module script defines these functions)
+    document.addEventListener('DOMContentLoaded', () => {
+        ajaxOccurenceCode(null, '{{ vulnerabilities[0].detections[0].id }}');
+        ajaxOccurencesTable(null, '{{ vulnerabilities[0].id }}');
+    });
 </script>
 {% endblock javascripts %}

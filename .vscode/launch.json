@@ -47,12 +47,19 @@
                 "1"
             ]
         }
-    
+,
+        {
+            // Rebuilds the page scripts (frontend/src/*.ts) on change; reload the page to see them
+            "name": "Frontend: watch",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run watch"
+        }
     ],
     "compounds": [
     {
         "name": "Grepmarx Debug",
-        "configurations": ["Python : Flask", "Python: Celery"],
+        "configurations": ["Python : Flask", "Python: Celery", "Frontend: watch"],
         "stopAll": true
     }
   ]

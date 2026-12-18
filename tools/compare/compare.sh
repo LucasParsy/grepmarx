@@ -30,8 +30,10 @@ ROOT=$(git rev-parse --show-toplevel) || exit 1
 
 rm -rf "$GPX_CMP_DIR" && mkdir -p "$GPX_CMP_DIR/old" "$GPX_CMP_DIR/new"
 git -C "$ROOT" archive "$REV" | tar -x -C "$GPX_CMP_DIR/old" || exit 1
-tar -C "$ROOT" --exclude=./data --exclude=./.git --exclude=./.claude --exclude='*/__pycache__' --exclude=./tools/ui-check/node_modules \
+tar -C "$ROOT" --exclude=./data --exclude=./.git --exclude=./.claude --exclude='*/__pycache__' --exclude=./tools/ui-check/node_modules --exclude=./node_modules --exclude=./app/base/static/dist \
     -cf - . | tar -x -C "$GPX_CMP_DIR/new"
+. "$ROOT/tools/frontend-build.sh"
+build_frontend "$GPX_CMP_DIR/old" "$ROOT" && build_frontend "$GPX_CMP_DIR/new" "$ROOT" || exit 1
 
 if [ $MODE = pg ]; then
     SRC=old "$H/run_pg.sh" old "$OLD_PY" "grepmarx_cmp_old_$$"

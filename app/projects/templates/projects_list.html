@@ -390,11 +390,13 @@
         });
     });
 
-    /* Activate auto-refresh if a project is Anlyzing or Pending */
-    needRefresh = document.getElementsByClassName("check-status");
-    if (needRefresh.length > 0) {
-        checkAnalysisProgress(needRefresh[0].id)
-    }
+    /* Activate auto-refresh if a project is Analyzing or Pending (after DOMContentLoaded:
+       the common module script defines checkAnalysisProgress) */
+    document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementsByClassName("check-status").length > 0) {
+            checkAnalysisProgress();
+        }
+    });
 
 </script>
 {% endblock javascripts %}

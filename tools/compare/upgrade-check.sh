@@ -38,7 +38,9 @@ ROOT=$(git rev-parse --show-toplevel) || exit 1
 rm -rf "$D" && mkdir -p "$D/old" "$D/new"
 git -C "$ROOT" archive "$REV" | tar -x -C "$D/old" || exit 1
 tar -C "$ROOT" --exclude=./data --exclude=./.git --exclude=./.claude --exclude='*/__pycache__' \
-    --exclude=./tools/ui-check/node_modules --exclude=./scratchpadTest -cf - . | tar -x -C "$D/new"
+    --exclude=./tools/ui-check/node_modules --exclude=./node_modules --exclude=./app/base/static/dist --exclude=./scratchpadTest -cf - . | tar -x -C "$D/new"
+. "$ROOT/tools/frontend-build.sh"
+build_frontend "$D/old" "$ROOT" && build_frontend "$D/new" "$ROOT" || exit 1
 mkdir -p "$D/old/data/projects" "$D/old/data/rules"
 
 if [ $MODE = pg ]; then

@@ -1,0 +1,21 @@
+{
+  // Type checking only (`npm run typecheck`, and before each build): Vite compiles the sources
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "types": ["vite/client"]
+  },
+  // vite.config.ts runs in Node (loaded by Vite), not in the browser: not checked here
+  "include": ["frontend/src"]
+}

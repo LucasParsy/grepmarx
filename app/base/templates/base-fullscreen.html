@@ -37,7 +37,7 @@
   <!-- AdminLTE App -->
   <script src="/static/assets/js/adminlte.min.js"></script>
   <!-- Grepmarx common scripts -->
-  <script src="/static/assets/js/grepmarx-common.js"></script>
+  {{ vite_asset("src/common.ts") }}
 
   <!-- Specific Page JS goes HERE  -->
   {% block javascripts %}{% endblock javascripts %}

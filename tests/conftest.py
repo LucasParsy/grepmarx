@@ -14,7 +14,9 @@ and its first-run code empties ``data/projects`` and ``data/rules``):
   PostgreSQL database created for the run and dropped afterwards (``--db postgres``).
   Its schema is built by the Alembic migrations (``flask db upgrade``), like a real
   install, so every run also exercises them;
-* celery tasks run inline (eager mode), so no worker is needed.
+* celery tasks run inline (eager mode), so no worker is needed;
+* the frontend bundles (``npm run build``) are rebuilt first when their sources changed
+  since the last build: the templates' script tags come from the build's manifest.
 
 The temporary directory is removed after a successful run and kept after a failure
 (its path is printed) to help debugging. A PostgreSQL test database is always dropped.
@@ -28,6 +30,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import subprocess
 import tempfile
 import uuid
 import zipfile
@@ -114,10 +117,41 @@ def _drop_postgres_database() -> None:
     engine.dispose()
 
 
+FRONTEND_SOURCES = (
+    "frontend",
+    "package.json",
+    "package-lock.json",
+    "vite.config.ts",
+    "tsconfig.json",
+)
+FRONTEND_MANIFEST = REPO_ROOT / "app" / "base" / "static" / "dist" / ".vite" / "manifest.json"
+
+
+def _latest_mtime(path: Path) -> float:
+    if path.is_dir():
+        return max((_latest_mtime(child) for child in path.iterdir()), default=0.0)
+    return path.stat().st_mtime if path.exists() else 0.0
+
+
+def _build_frontend() -> None:
+    """Run ``npm run build`` when the frontend sources are newer than its manifest."""
+    sources = max(_latest_mtime(REPO_ROOT / name) for name in FRONTEND_SOURCES)
+    if FRONTEND_MANIFEST.exists() and FRONTEND_MANIFEST.stat().st_mtime >= sources:
+        return
+    if not (REPO_ROOT / "node_modules").is_dir():
+        pytest.exit("frontend dependencies missing: run `npm ci` in the repository root", 1)
+    result = subprocess.run(
+        ["npm", "run", "build"], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        pytest.exit(f"frontend build failed:\n{result.stdout}{result.stderr}", 1)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "network: needs internet access; skipped unless --run-network is given"
     )
+    _build_frontend()
     workdir = Path(tempfile.mkdtemp(prefix="grepmarx-tests-"))
     (workdir / "data" / "projects").mkdir(parents=True)
     (workdir / "data" / "rules").mkdir(parents=True)
