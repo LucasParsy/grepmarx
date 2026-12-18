@@ -65,7 +65,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 148 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 151 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -123,7 +123,10 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   grouping and paging of an analysis' rows run in SQL, for the workbench and later the API /
   MCP; a new filterable column is an entry in `FIELDS`. Bulk status changes go through
   `triage.set_status_bulk()` (one batch id); `select_findings()` resolves a "filters + group"
-  selection (API / MCP).
+  selection (API / MCP). The workbench's JSON endpoints (`/analysis/<id>/results/groups`,
+  `rows`, `status`, `comment`, in `analysis/routes.py`) take JSON bodies; `status` / `comment`
+  need the page's CSRF token in an `X-CSRFToken` header and take detection ids, checked to
+  belong to the analysis (`findings_query.detection_findings()`).
 - Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),
   first / last seen and fixed-in analyses, `Analysis.new_findings_count` / `fixed_findings_count`
   are recomputed from all the project's analyses by `update_lifecycle()`, which

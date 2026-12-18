@@ -3,6 +3,7 @@ Copyright (c) 2021 - present Orange Cyberdefense
 """
 
 import csv
+import functools
 import io
 import json
 import os
@@ -19,12 +20,13 @@ from flask import (
     url_for,
 )
 from flask_login import current_user, login_required
+from flask_wtf.csrf import validate_csrf
 from pygments.lexers import guess_lexer_for_filename
 from pygments.util import ClassNotFound
-from wtforms import SelectChoice
+from wtforms import SelectChoice, ValidationError
 
 from app import db
-from app.analysis import blueprint
+from app.analysis import blueprint, findings_query
 from app.analysis.forms import (
     CommentForm,
     MarkdownDependenciesForm,
@@ -40,7 +42,7 @@ from app.analysis.models import (
     Vulnerability,
     VulnerableDependency,
 )
-from app.analysis.triage import add_comment, set_status
+from app.analysis.triage import add_comment, set_status, set_status_bulk
 from app.analysis.util import (
     async_scan,
     create_different_dep_dict,
@@ -54,6 +56,8 @@ from app.analysis.util import (
 )
 from app.base import util
 from app.constants import (
+    FINDING_MAX_COMMENT_LENGTH,
+    FINDING_MAX_REASON_LENGTH,
     INSIGHTS_COLORS,
     INSIGHTS_ICONS,
     INSIGHTS_MAPPING,
@@ -331,6 +335,127 @@ def save_status(detection_id):
     message = f"Occurence {detection_id} status updated successfully."
     flash(message, "success")
     return jsonify({"message": message}), 200
+
+
+#
+# Workbench results: JSON endpoints of the grouped table (app.analysis.findings_query)
+#
+# Bodies are JSON objects; errors are {"error": message} with status 400, 403 or 404. The
+# read endpoints are POST for their nested filters.
+
+
+class BadRequest(Exception):
+    """Invalid request to a results endpoint, answered with a 400 and the message."""
+
+
+def _results_request(analysis_id, *, write: bool = False) -> tuple[Analysis, dict]:
+    """The analysis (access checked) and the JSON body of a results request.
+
+    Raises:
+        BadRequest: the body isn't a JSON object, or the CSRF token is invalid (``write``).
+        werkzeug.exceptions.NotFound: unknown analysis.
+    """
+    analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
+    if not has_access(current_user, analysis.project):
+        raise PermissionError
+    if write and current_app.config.get("WTF_CSRF_ENABLED", True):
+        try:
+            validate_csrf(request.headers.get("X-CSRFToken"))
+        except ValidationError as error:
+            raise BadRequest(f"CSRF: {error}") from None
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise BadRequest("the body is a JSON object")
+    return analysis, body
+
+
+def _results_endpoint(handler):
+    """Answer the errors of a results endpoint as JSON."""
+
+    @functools.wraps(handler)
+    def wrapper(analysis_id):
+        try:
+            return handler(analysis_id)
+        except PermissionError:
+            return jsonify({"error": "Forbidden"}), 403
+        except (BadRequest, findings_query.QueryError) as error:
+            return jsonify({"error": str(error)}), 400
+
+    return wrapper
+
+
+def _text(body: dict, key: str, max_length: int, *, required: bool) -> str | None:
+    """extract a string member of a JSON body, check and strip it."""
+    value = body.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise BadRequest(f"{key} is a non-empty string" if required else f"{key} is a string")
+    if len(value) > max_length:
+        raise BadRequest(f"{key} is at most {max_length} characters")
+    return value
+
+
+@blueprint.route("/analysis/<analysis_id>/results/groups", methods=["POST"])
+@login_required
+@_results_endpoint
+def results_groups(analysis_id):
+    """Groups of the filtered rows with their counts. Body: {by: [fields], filters?, within?}.
+    Returns {groups: [{values: {field: value}, count}]}."""
+    analysis, body = _results_request(analysis_id)
+    by = body.get("by")
+    if not isinstance(by, list):
+        raise BadRequest("by is a list of fields")
+    groups = findings_query.group_counts(analysis.id, by, body.get("filters"), body.get("within"))
+    return jsonify({"groups": groups})
+
+
+@blueprint.route("/analysis/<analysis_id>/results/rows", methods=["POST"])
+@login_required
+@_results_endpoint
+def results_rows(analysis_id):
+    """One page of the filtered rows. Body: {filters?, within?, offset?, limit?}.
+    Returns {total, rows: [row]} (row: findings_query.row_dict())."""
+    analysis, body = _results_request(analysis_id)
+    offset, limit = body.get("offset", 0), body.get("limit", 50)
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in (offset, limit)):
+        raise BadRequest("offset and limit are integers")
+    total, detections = findings_query.rows(
+        analysis.id, body.get("filters"), body.get("within"), offset, limit
+    )
+    return jsonify({"total": total, "rows": [findings_query.row_dict(d) for d in detections]})
+
+
+@blueprint.route("/analysis/<analysis_id>/results/status", methods=["POST"])
+@login_required
+@_results_endpoint
+def results_status(analysis_id):
+    """Set the triage status of the findings of some rows, as one batch.
+    Body: {ids: [detection ids], status, reason?}. Returns {batch_id, changed}."""
+    analysis, body = _results_request(analysis_id, write=True)
+    status = body.get("status")
+    if status not in STATUS_NAMES or isinstance(status, bool):
+        raise BadRequest(f"status is one of {sorted(STATUS_NAMES)}")
+    reason = _text(body, "reason", FINDING_MAX_REASON_LENGTH, required=False)
+    findings = findings_query.detection_findings(analysis.id, body.get("ids"))
+    batch_id, events = set_status_bulk(findings, status, current_user, reason=reason)
+    db.session.commit()
+    return jsonify({"batch_id": batch_id, "changed": len(events)})
+
+
+@blueprint.route("/analysis/<analysis_id>/results/comment", methods=["POST"])
+@login_required
+@_results_endpoint
+def results_comment(analysis_id):
+    """Add the same comment to the findings of some rows. Body: {ids: [detection ids], text}.
+    Returns {commented}."""
+    analysis, body = _results_request(analysis_id, write=True)
+    text = _text(body, "text", FINDING_MAX_COMMENT_LENGTH, required=True)
+    findings = findings_query.detection_findings(analysis.id, body.get("ids"))
+    for finding in findings:
+        add_comment(finding, text, current_user)
+    db.session.commit()
+    return jsonify({"commented": len(findings)})
 
 
 @blueprint.route("/analysis/occurences_table/<vulnerability_id>", methods=["POST", "GET"])

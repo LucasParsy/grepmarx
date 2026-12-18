@@ -7,7 +7,7 @@ from wtforms import SelectChoice, SelectField, SelectMultipleField, TextAreaFiel
 from wtforms.fields.simple import HiddenField
 from wtforms.validators import DataRequired, Length, Optional
 
-from app.constants import IGNORE_LIST, STATUS
+from app.constants import FINDING_MAX_COMMENT_LENGTH, FINDING_MAX_REASON_LENGTH, IGNORE_LIST, STATUS
 
 
 class MultiCheckboxField(SelectMultipleField):
@@ -34,10 +34,12 @@ class TriageStatusForm(FlaskForm):
     status = SelectField(
         "Status", choices=[SelectChoice(s["id"], s["name"]) for s in STATUS], coerce=int
     )
-    reason = TextAreaField("Reason", validators=[Optional(), Length(max=2000)])
+    reason = TextAreaField("Reason", validators=[Optional(), Length(max=FINDING_MAX_REASON_LENGTH)])
 
 
 class CommentForm(FlaskForm):
     """Comment on a finding."""
 
-    text = TextAreaField("Comment", validators=[DataRequired(), Length(max=5000)])
+    text = TextAreaField(
+        "Comment", validators=[DataRequired(), Length(max=FINDING_MAX_COMMENT_LENGTH)]
+    )

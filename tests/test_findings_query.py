@@ -188,8 +188,9 @@ def test_bulk_status_on_a_selection(q) -> None:
     """A selection (filters + group) resolves to findings on the server; the bulk change
     records one event per changed finding, all with the same batch id."""
     from app import db
+    from app.analysis.triage import set_status
     from app.base.models import User
-    from app.constants import FALSE_POSITIVE
+    from app.constants import FALSE_POSITIVE, TO_REVIEW
 
     module, analysis_id = q
     findings = module.select_findings(
@@ -204,3 +205,142 @@ def test_bulk_status_on_a_selection(q) -> None:
     # test/c.js already was a false positive: no event
     assert [(e.finding.file_path, e.batch_id) for e in events] == [("a.js", batch_id)]
     assert _files(q, {"status": {"in": [FALSE_POSITIVE["id"]]}}) == ["a.js", "test/c.js"]
+    # Back to the module's data, for the other tests
+    set_status(findings[0], TO_REVIEW["id"], user)
+    db.session.commit()
+
+
+# --- JSON endpoints of the workbench -----------------------------------------
+
+
+def _detection_ids(db_context, analysis_id: int) -> dict[str, int]:
+    """Detection ids of an analysis, by file."""
+    from app.analysis.models import Detection, Vulnerability
+
+    with db_context():
+        detections = Detection.query.join(Detection.vulnerability).filter(
+            Vulnerability.analysis_id == analysis_id
+        )
+        return {d.finding.file_path: d.id for d in detections}
+
+
+def test_results_groups_and_rows(client, analysis_id) -> None:
+    url = f"/analysis/{analysis_id}/results"
+    response = client.post(
+        f"{url}/groups",
+        json={"by": ["status", "file"], "within": {"vulnerability": "xss"}},
+    )
+    assert response.status_code == 200
+    assert response.json["groups"] == [
+        {"values": {"status": 0, "file": "a.js"}, "count": 1},
+        {"values": {"status": 1, "file": "b.js"}, "count": 1},
+        {"values": {"status": 2, "file": "test/c.js"}, "count": 1},
+    ]
+    response = client.post(
+        f"{url}/rows", json={"filters": {"severity": {"in": ["critical"]}}, "limit": 1}
+    )
+    assert response.status_code == 200 and response.json["total"] == 2
+    [row] = response.json["rows"]
+    assert {k: v for k, v in row.items() if k not in ("id", "finding_id")} == {
+        "vulnerability": "sqli",
+        "severity": "critical",
+        "file": "a.php",
+        "line_start": 1,
+        "line_end": 1,
+        "snippet": "query($x)",
+        "status": 0,
+        "state": "new",
+        "agent_triaged": False,
+    }
+    # Errors: JSON with a message
+    for endpoint, body in [
+        ("groups", {"by": "file"}),
+        ("groups", {"by": ["snippet"]}),
+        ("rows", {"filters": {"file": {"regex": "("}}}),
+        ("rows", {"limit": "10"}),
+        ("rows", ["not", "an", "object"]),
+    ]:
+        response = client.post(f"{url}/{endpoint}", json=body)
+        assert response.status_code == 400 and response.json["error"], (endpoint, body)
+    assert client.post(f"{url}/rows", data="x").status_code == 400  # not JSON
+    assert client.get(f"{url}/rows").status_code == 405
+    assert client.post("/analysis/999999/results/rows", json={}).status_code == 404
+
+
+def test_results_bulk_status_and_comment(client, analysis_id, db_context) -> None:
+    from app.analysis.models import Finding, FindingComment, TriageEvent
+    from app.constants import CONFIRMED, TO_REVIEW
+
+    ids = _detection_ids(db_context, analysis_id)
+    url = f"/analysis/{analysis_id}/results"
+    selected = [ids["a.php"], ids["b.php"]]
+    response = client.post(
+        f"{url}/status", json={"ids": selected, "status": CONFIRMED["id"], "reason": "sqli"}
+    )
+    assert response.status_code == 200 and response.json["changed"] == 2
+    batch_id = response.json["batch_id"]
+    response = client.post(f"{url}/comment", json={"ids": selected, "text": "same sink"})
+    assert response.status_code == 200 and response.json["commented"] == 2
+    with db_context():
+        findings = Finding.query.filter(Finding.file_path.in_(["a.php", "b.php"])).all()
+        assert {f.status for f in findings} == {CONFIRMED["id"]}
+        events = TriageEvent.query.filter_by(batch_id=batch_id).all()
+        assert sorted(e.finding.file_path for e in events) == ["a.php", "b.php"]
+        assert {e.reason for e in events} == {"sqli"}
+        assert FindingComment.query.filter_by(text="same sink").count() == 2
+    # Back to "to review", for the other tests
+    client.post(f"{url}/status", json={"ids": selected, "status": TO_REVIEW["id"]})
+    # Invalid requests change nothing
+    with db_context():
+        from app.analysis.models import Detection
+
+        other = Detection.query.join(Detection.finding).filter_by(file_path="other.py").one().id
+    for endpoint, body in [
+        ("status", {"ids": [other], "status": 1}),  # a detection of another analysis
+        ("status", {"ids": [ids["a.js"]], "status": 7}),
+        ("status", {"ids": [ids["a.js"]], "status": True}),
+        ("status", {"ids": [], "status": 1}),
+        ("status", {"ids": ["1"], "status": 1}),
+        ("comment", {"ids": [ids["a.js"]], "text": "  "}),
+        ("comment", {"ids": [ids["a.js"]], "text": "x" * 5001}),
+    ]:
+        response = client.post(f"{url}/{endpoint}", json=body)
+        assert response.status_code == 400 and response.json["error"], (endpoint, body)
+    with db_context():
+        assert Finding.query.filter_by(file_path="other.py").one().status == TO_REVIEW["id"]
+        assert Finding.query.filter_by(file_path="a.js").one().status == TO_REVIEW["id"]
+
+
+def test_results_access_and_csrf(
+    app, client, anonymous_client, login, analysis_id, db_context, monkeypatch
+) -> None:
+    """A user outside the project's teams gets 403; with CSRF protection on, the triage
+    endpoints need the token in an X-CSRFToken header (the reads don't)."""
+    import re
+
+    from app import db
+    from app.base.models import User
+
+    with db_context():
+        db.session.add(User(username="outsider", email="o@example.com", password="Outs1der-pw!"))
+        db.session.commit()
+    try:
+        assert login(anonymous_client, "outsider", "Outs1der-pw!").status_code == 302
+        url = f"/analysis/{analysis_id}/results"
+        for endpoint in ("groups", "rows", "status", "comment"):
+            assert anonymous_client.post(f"{url}/{endpoint}", json={}).status_code == 403
+    finally:
+        with db_context():
+            db.session.delete(User.query.filter_by(username="outsider").one())
+            db.session.commit()
+
+    ids = _detection_ids(db_context, analysis_id)
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+    body = {"ids": [ids["a.js"]], "text": "csrf check"}
+    response = client.post(f"{url}/comment", json=body)
+    assert response.status_code == 400 and "CSRF" in response.json["error"]
+    assert client.post(f"{url}/rows", json={}).status_code == 200
+    page = client.get(f"/analysis/workbench/{analysis_id}").get_data(as_text=True)
+    token = re.search(r'name="csrf_token" type="hidden" value="([^"]+)"', page).group(1)
+    response = client.post(f"{url}/comment", json=body, headers={"X-CSRFToken": token})
+    assert response.status_code == 200

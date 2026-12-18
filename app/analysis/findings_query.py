@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import ColumnElement, Select, case, func, not_, or_, select
+from sqlalchemy.orm import contains_eager
 
 from app import db
 from app.analysis.models import Detection, Finding, Vulnerability
@@ -238,7 +239,11 @@ def rows(
     total = db.session.scalar(
         _filtered(select(func.count(Detection.id)), analysis_id, filters, within)
     )
-    statement = _filtered(select(Detection), analysis_id, filters, within).order_by(
+    # The joined finding and vulnerability fill the detections' relationships (no query per row)
+    statement = _filtered(select(Detection), analysis_id, filters, within).options(
+        contains_eager(Detection.vulnerability), contains_eager(Detection.finding)
+    )
+    statement = statement.order_by(
         FIELDS["severity"].order(),
         Vulnerability.title,
         Finding.file_path,
@@ -255,3 +260,48 @@ def select_findings(
     """Findings of the filtered rows (of a group, if given), unpaged. For MCP/API"""
     statement = _filtered(select(Finding), analysis_id, filters, within).order_by(Finding.id)
     return list(db.session.scalars(statement).unique())
+
+
+def detection_findings(analysis_id: int, detection_ids: Sequence[int]) -> list[Finding]:
+    """Findings of selected ids.
+
+    Raises:
+        QueryError: permission error when an id isn't a detection of this analysis.
+    """
+    if not isinstance(detection_ids, list) or not detection_ids:
+        raise QueryError("ids is a non-empty list of detection ids")
+    if len(detection_ids) > MAX_PAGE_SIZE:
+        raise QueryError(f"at most {MAX_PAGE_SIZE} ids")
+    if not all(isinstance(i, int) and not isinstance(i, bool) for i in detection_ids):
+        raise QueryError("detection ids are integers")
+    ids = set(detection_ids)
+    statement = (
+        select(Detection.id, Finding)
+        .join(Detection.vulnerability)
+        .join(Detection.finding)
+        .where(Vulnerability.analysis_id == analysis_id, Detection.id.in_(ids))
+        .order_by(Finding.id)
+    )
+    found = db.session.execute(statement).all()
+    missing = ids - {detection_id for detection_id, _ in found}
+    if missing:
+        raise QueryError(f"not detections of this analysis: {sorted(missing)}")
+    return list(dict.fromkeys(finding for _, finding in found))
+
+
+def row_dict(detection: Detection) -> dict[str, Any]:
+    """A row as JSON-friendly detection values"""
+    finding = detection.finding
+    return {
+        "id": detection.id,
+        "finding_id": finding.id,
+        "vulnerability": detection.vulnerability.title,
+        "severity": detection.vulnerability.severity,
+        "file": finding.file_path,
+        "line_start": detection.line_start,
+        "line_end": detection.line_end,
+        "snippet": detection.snippet,
+        "status": finding.status,
+        "state": finding.state,
+        "agent_triaged": finding.agent_triaged,
+    }

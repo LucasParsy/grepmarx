@@ -70,6 +70,9 @@ FINDING_OPEN = "open"  # detected by that analysis and an earlier one
 FINDING_FIXED = "fixed"  # no longer detected
 FINDING_REOPENED = "reopened"  # detected again after being fixed
 
+FINDING_MAX_REASON_LENGTH = 2000  # as TriageStatusForm
+FINDING_MAX_COMMENT_LENGTH = 5000  # as CommentForm
+
 # Rule constants
 
 SEVERITY_CRITICAL = "critical"
