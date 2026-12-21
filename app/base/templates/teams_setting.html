@@ -1,19 +1,8 @@
 {% extends "base.html" %} {% block title %} Teams Group {% endblock %}
 
 <!-- Specific Page CSS goes HERE  -->
-{% block stylesheets %}
-<link
-    rel="stylesheet"
-    href="/static/assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css"
-/>
-<link
-    rel="stylesheet"
-    href="/static/assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css"
-/>
-<link
-    rel="stylesheet"
-/>
-{% endblock stylesheets %} {% block content %}
+{% block page_script %}{{ vite_asset("src/pages/teams_list.ts") }}{% endblock page_script %}
+{% block stylesheets %}{% endblock stylesheets %} {% block content %}
 
 <div class="content-wrapper">
     <!-- Content Header -->
@@ -191,21 +180,6 @@
 </div>
 
     {% block javascripts %}
-    <!-- DataTables -->
-    <script src="/static/assets/plugins/datatables/dataTables.min.js"></script>
-    <script src="/static/assets/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
-    <script src="/static/assets/plugins/datatables-responsive/js/dataTables.responsive.min.js"></script>
-    <script src="/static/assets/plugins/datatables-responsive/js/responsive.bootstrap4.min.js"></script>
-    <script type="text/javascript">
-        var dataTable = $('#teams-list-table');
-        $(document).ready(function () {
-        dataTable.DataTable({
-            "order": [
-                [0, "desc"]
-            ]
-        });
-        });
-    </script>
     {% endblock javascripts %}
 
 {% endblock content %}

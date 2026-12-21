@@ -1,12 +1,42 @@
 /**
  * Copyright (c) 2021 - present Orange Cyberdefense
  *
- * Scripts of every page (loaded by base.html and base-fullscreen.html): project upload,
- * dark mode, scan progress, detail modals, removal confirmations, DataTables selection.
+ * Scripts and styles of every page: imported first by each page entry (src/pages/), or
+ * loaded alone by the pages without a script of their own. Libraries (jQuery, Bootstrap,
+ * AdminLTE), icon fonts, flash messages, project upload, dark mode, scan progress, detail
+ * modals, removal confirmations.
  */
 
+import "../vendor/adminlte/adminlte.min.css";
+import "@fortawesome/fontawesome-free/css/all.min.css";
+import "devicon/devicon.min.css";
+import $ from "jquery";
+import "bootstrap/dist/js/bootstrap.bundle.js";
+import "../vendor/adminlte/adminlte.min.js";
 import { byId, fetchHtml } from "./lib/dom";
 import { expose } from "./lib/expose";
+
+// ------------ Flash messages
+
+/** Toast of each flash message category (others aren't shown). */
+const FLASH_TOASTS: Record<string, AdminLteToast> = {
+  success: { class: "bg-success", title: "Done", subtitle: "Operation succeeded" },
+  warning: { class: "bg-warning", title: "Warning", autohide: false },
+  error: { class: "bg-danger", title: "Error", subtitle: "Operation failed" },
+};
+
+/** Show the flash messages (toasts.html: hidden `[data-flash]` elements holding the
+ * message's HTML) as AdminLTE toasts. */
+function showFlashMessages(): void {
+  for (const element of document.querySelectorAll<HTMLElement>("[data-flash]")) {
+    const toast = FLASH_TOASTS[element.dataset.flash ?? ""];
+    if (toast !== undefined) {
+      $(document).Toasts("create", { ...toast, body: element.innerHTML });
+    }
+  }
+}
+
+showFlashMessages();
 
 // ------------ New project form
 
@@ -89,7 +119,7 @@ const PROGRESS_INTERVAL_MS = 5000;
 
 /** Follow the progress of the analyses shown on the page (`.check-status` elements, whose
  * id is the project id); reload the projects list when one ends. */
-function checkAnalysisProgress(): void {
+export function checkAnalysisProgress(): void {
   for (const element of document.querySelectorAll(".check-status")) {
     const id = element.getAttribute("id");
     const check = async (): Promise<void> => {
@@ -170,101 +200,13 @@ function setConfirmProjectDelete(buttonId: string, projectId: string): void {
   };
 }
 
-// ------------ DataTables with checkboxes
-
-/*
- * Only the checkboxes of the DataTable's current page are sent when the form is submitted:
- * a hidden input `#datatable-selection` keeps the comma-separated ids of the selected
- * lines instead.
- *
- * Prerequisites: one DataTable per page, in the page's `dataTable` variable; the form has
- * the hidden `#datatable-selection` field.
- */
-
-function selection(): HTMLInputElement {
-  return byId<HTMLInputElement>("datatable-selection");
-}
-
-function selectedIds(): string[] {
-  return selection().value.split(",");
-}
-
-function setSelectedIds(ids: string[]): void {
-  selection().setAttribute("value", ids.join(","));
-}
-
-/** Check a line's checkbox and add its id to the selection. */
-function selectLine(el: HTMLInputElement): void {
-  el.checked = true;
-  setSelectedIds([...selectedIds(), el.id]);
-}
-
-/** Uncheck a line's checkbox and remove its id from the selection. */
-function deselectLine(el: HTMLInputElement): void {
-  el.checked = false;
-  const ids = selectedIds();
-  const index = ids.indexOf(el.id);
-  if (index !== -1) {
-    ids.splice(index, 1);
-  }
-  setSelectedIds(ids);
-}
-
-/** Add or remove a line from the selection, as its checkbox is now. */
-function toggleLine(el: HTMLInputElement): void {
-  if (el.checked) {
-    selectLine(el);
-  } else {
-    deselectLine(el);
-  }
-}
-
-function isSelectedLine(el: HTMLInputElement): boolean {
-  return selectedIds().includes(el.id);
-}
-
-/** Checkbox of a DataTable line (in its first cell). */
-function lineCheckbox(row: HTMLTableRowElement): HTMLInputElement | undefined {
-  const node = row.children[0]?.childNodes[1];
-  return node instanceof HTMLInputElement ? node : undefined;
-}
-
-/** Check all the lines of the current DataTable page, or uncheck them all if they all are. */
-function switchPageSelection(): void {
-  if (window.dataTable === undefined) {
-    return;
-  }
-  const checkboxes = Array.from(window.dataTable.DataTable().rows({ page: "current" }).nodes())
-    .map(lineCheckbox)
-    .filter((checkbox) => checkbox !== undefined);
-  const allChecked = checkboxes.every((checkbox) => checkbox.checked);
-  for (const checkbox of checkboxes) {
-    // Deselect first, so a line is never in the selection twice
-    deselectLine(checkbox);
-    if (!allChecked) {
-      selectLine(checkbox);
-    }
-  }
-}
-
-/** Check the lines' checkboxes from the selection (after a DataTable redraw). */
-function refreshSelectedLines(): void {
-  for (const checkbox of document.querySelectorAll<HTMLInputElement>(".datatable-checkbox")) {
-    checkbox.checked = isSelectedLine(checkbox);
-  }
-}
-
 expose({
   ajaxCreateProject,
   showSelectedFile,
   switchTheme,
-  checkAnalysisProgress,
   ajaxRuleDetails,
   ajaxVulnerableDependencyDetails,
   ajaxSyncRules,
   setConfirmAction,
   setConfirmProjectDelete,
-  toggleLine,
-  switchPageSelection,
-  refreshSelectedLines,
 });

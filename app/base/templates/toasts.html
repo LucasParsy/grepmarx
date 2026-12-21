@@ -1,40 +1,6 @@
-    <script>
-    <!-- Success messages -->
-    {% with messages = get_flashed_messages(category_filter=["success"]) %}
-        {% if messages %}
-            {% for message in messages %}
-                $(document).Toasts('create', {
-                    class: 'bg-success',
-                    title: 'Done',
-                    subtitle: 'Operation succeeded',
-                    body: '{{ message }}'
-                });
-            {% endfor %}
-        {% endif %}
-        {% endwith %}
-        {% with messages = get_flashed_messages(category_filter=["warning"]) %}
-        {% if messages %}
-            {% for message in messages %}
-                $(document).Toasts('create', {
-                    class: 'bg-warning',
-                    title: 'Warning',
-                    autohide: false,
-                    body: {{ message | tojson }}
-                });
-            {% endfor %}
-        {% endif %}{% endwith %}
-
-    <!-- Error messages -->
-    {% with messages = get_flashed_messages(category_filter=["error"]) %}
-        {% if messages %}
-            {% for message in messages %}
-                $(document).Toasts('create', {
-                    class: 'bg-danger',
-                    title: 'Error',
-                    subtitle: 'Operation failed',
-                    body: '{{ message }}'
-                });
-            {% endfor %}
-        {% endif %}
-    {% endwith %}
-    </script>
+{# Flash messages, shown as toasts by src/common.ts: the message as HTML (escaped, unless it is Markup) #}
+{% for category in ["success", "warning", "error"] %}
+{% for message in get_flashed_messages(category_filter=[category]) %}
+<div class="d-none" data-flash="{{ category }}">{{ message }}</div>
+{% endfor %}
+{% endfor %}

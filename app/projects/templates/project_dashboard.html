@@ -3,6 +3,8 @@
 {% block title %} Project dashboard - {{ project.name }} {% endblock %}
 
 <!-- Specific Page CSS goes HERE  -->
+{% block page_script %}{{ vite_asset("src/pages/project_dashboard.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
 {% endblock stylesheets %}
 
@@ -625,120 +627,16 @@ that could compromise the confidentiality, integrity, or availability of the sys
 <!-- Specific Page JS goes HERE  -->
 {% block javascripts %}
 {% include 'toasts.html' %}
-<!-- ChartJS -->
-<script src="/static/assets/plugins/chart.js/chart.umd.min.js"></script>
-
-<script type="text/javascript">
-
-    const risk_level = {{ project.risk_level }};
-    const risk_color_hex = "{{ risk_color_hex }}";
-
-    const critical_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "critical") | list | length }};
-    const high_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "high") | list | length }};
-    const medium_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "medium") | list | length }};
-    const low_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "low") | list | length }};
-    const info_count = {{ project.latest_analysis.vulnerabilities | selectattr("severity", "equalto", "info") | list | length }};
-
-    /**
-     * Risk level chart 
-     */
-
-    (async function () {
-
-        const data = [
-            { type: "Level", percentage: risk_level },
-            { type: "Padding", percentage: (100 - risk_level) },
-        ];
-
-        new Chart(
-            document.getElementById('chart-risk-level-canvas'),
-            {
-                type: 'doughnut',
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: 50,
-                    plugins: {
-                        tooltip: {
-                            enabled: false
-                        },
-                        legend: {
-                            display: false,
-                        }
-                    },
-                    backgroundColor: [
-                        risk_color_hex,
-                        risk_color_hex + "20",
-                    ],
-                },
-                data: {
-                    labels: data.map(row => row.type),
-                    datasets: [
-                        {
-                            borderWidth: 0,
-                            data: data.map(row => row.percentage)
-                        }
-                    ],
-                },
-            });
-    })();
-
-    /**
-     * Vulnerabilities chart 
-     */
-
-    (async function () {
-        const data = [
-            { severity: "Critical", count: critical_count },
-            { severity: "High", count: high_count },
-            { severity: "Medium", count: medium_count },
-            { severity: "Low", count: low_count },
-            { severity: "Information", count: info_count },
-        ];
-
-        new Chart(
-            document.getElementById('chart-vulnerabilities-canvas'),
-            {
-                type: 'bar',
-                options: {
-                    indexAxis: 'x',
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    barThickness: 35,
-                    scales: {
-                        x: {
-                            grid: {
-                                display: false
-                            },
-                        }
-                    },
-                    backgroundColor: [
-                        "#dc3545",
-                        "#fd7e14",
-                        "#ffc107",
-                        "#17a2b8",
-                        "#6c757d"
-                    ],
-                    plugins: {
-                        tooltip: {
-                            enabled: false
-                        },
-                        legend: {
-                            display: false,
-                        }
-                    }
-                },
-                data: {
-                    labels: data.map(row => row.severity),
-                    datasets: [
-                        {
-                            data: data.map(row => row.count)
-                        }
-                    ],
-                },
-            }
-        );
-    })();
-
+{# Risk level and vulnerabilities by severity charts #}
+{% set vulnerabilities = project.latest_analysis.vulnerabilities %}
+<script type="application/json" id="project-charts-data">
+{{ {"riskLevel": project.risk_level,
+    "riskColor": risk_color_hex,
+    "severities": {
+      "critical": vulnerabilities | selectattr("severity", "equalto", "critical") | list | length,
+      "high": vulnerabilities | selectattr("severity", "equalto", "high") | list | length,
+      "medium": vulnerabilities | selectattr("severity", "equalto", "medium") | list | length,
+      "low": vulnerabilities | selectattr("severity", "equalto", "low") | list | length,
+      "info": vulnerabilities | selectattr("severity", "equalto", "info") | list | length}} | tojson }}
 </script>
 {% endblock javascripts %}

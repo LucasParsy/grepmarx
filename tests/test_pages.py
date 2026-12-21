@@ -34,7 +34,7 @@ def test_page_renders(client, url: str) -> None:
 
 
 def test_static_files_are_served(client) -> None:
-    response = client.get("/static/assets/css/adminlte.min.css")
+    response = client.get("/static/assets/css/grepmarx-common.css")
     assert response.status_code == 200
     assert response.content_type.startswith("text/css")
 
@@ -49,20 +49,25 @@ KNOWN_MISSING_ASSETS = {
 
 
 def template_asset_urls() -> set[str]:
-    """Every /static/assets/... URL written literally in the application's templates."""
+    """Every static file URL of the application's templates: /static/assets/... paths
+    written literally, and the files of the page entries named by vite_asset(...)."""
+    from app.base.vite import vite_asset
+
     urls: set[str] = set()
     for template in APP_DIR.glob("*/templates/**/*.html"):
-        urls.update(
-            re.findall(r"/static/assets/[^\"'?#\s)]+", template.read_text(encoding="utf-8"))
-        )
+        text = template.read_text(encoding="utf-8")
+        urls.update(re.findall(r"/static/assets/[^\"'?#\s)]+", text))
+        for entry in re.findall(r'vite_asset\("([^"]+)"\)', text):
+            urls.update(re.findall(r'(?:src|href)="([^"]+)"', str(vite_asset(entry))))
     return urls
 
 
 def test_template_assets_are_served(client) -> None:
-    """Vendored JS/CSS libraries and images loaded by the templates exist (catches a wrong
-    path after a frontend library upgrade or cleanup)."""
+    """Page bundles (with their libraries and stylesheets), stylesheets and images loaded by
+    the templates exist (catches a wrong path after an upgrade or cleanup)."""
     urls = template_asset_urls()
-    assert len(urls) > 20  # the regex still finds the <script>/<link> tags
+    assert len(urls) > 20  # the regexes still find the tags
+    assert sum(url.startswith("/static/dist/assets/") and url.endswith(".css") for url in urls) >= 3
     missing = sorted(url for url in urls if client.get(url).status_code != 200)
     assert missing == sorted(KNOWN_MISSING_ASSETS & urls)
     assert KNOWN_MISSING_ASSETS <= urls, (

@@ -2,6 +2,8 @@
 
 {% block title %} Dashboard {% endblock %}
 
+{% block page_script %}{{ vite_asset("src/pages/dashboard.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
 {% endblock stylesheets %}
 
@@ -117,69 +119,8 @@
 
 <!-- Specific Page JS goes HERE  -->
 {% block javascripts %}
-<!-- ChartJS -->
-<script src="/static/assets/plugins/chart.js/chart.umd.min.js"></script>
-<script type="text/javascript">
-
-    /* Analysis per month chart */
-
-    const labels1 = [
-        {% for k in analysis_per_month.keys() | reverse %}
-        "{{ k }}",
-        {% endfor %}
-    ];
-
-    const datapoints1 = [
-        {% for v in analysis_per_month.values() | reverse %}
-        {{ v }},
-        {% endfor %}
-    ];
-
-    const data1 = {
-        labels: labels1,
-        datasets: [
-            {
-                label: 'Analysis',
-                data: datapoints1,
-                fill: true,
-                backgroundColor: "#454d5520",
-                borderColor: "#fd7e14",
-                tension: 0.4
-            }
-        ]
-    };
-
-    const config1 = {
-        type: 'line',
-        data: data1,
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    display: false,
-                }
-            },
-            interaction: {
-                intersect: false,
-            },
-            scales: {
-                x: {
-                    display: true,
-                },
-                y: {
-                    display: false,
-                    suggestedMin: 0,
-                    suggestedMax: 5,
-                    stepSize: 0,
-                }
-            }
-        },
-    };
-
-    document.addEventListener("DOMContentLoaded", function () {
-        new Chart(document.getElementById("analysis-chart-canvas"), config1)
-    });
-
+{# Analyses per month chart, oldest month first #}
+<script type="application/json" id="analysis-chart-data">
+{{ {"labels": analysis_per_month.keys() | reverse | map("string") | list, "values": analysis_per_month.values() | reverse | list} | tojson }}
 </script>
 {% endblock javascripts %}

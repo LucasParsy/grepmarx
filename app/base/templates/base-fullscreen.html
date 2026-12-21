@@ -9,18 +9,19 @@
     Grepmarx - {% block title %}{% endblock %}
   </title> 
 
-  <!-- Font Awesome -->
-  <link rel="stylesheet" href="/static/assets/plugins/fontawesome-free/css/all.min.css">
-  <!-- Devicon -->
-  <link rel="stylesheet" href="/static/assets/plugins/devicon/devicon.min.css">
-  <!-- Theme style -->
-  <link rel="stylesheet" href="/static/assets/css/adminlte.min.css">
+  <!-- Page script (src/common.ts, or a page entry importing it), with the libraries and their
+       styles (AdminLTE theme, Font Awesome, Devicon) -->
+  {% block page_script %}{{ vite_asset("src/common.ts") }}{% endblock page_script %}
   <!-- Grepmarx specific styles -->
   <link rel="stylesheet" href="/static/assets/css/grepmarx-common.css">
 
   <!-- Specific Page CSS goes HERE  -->  
   {% block stylesheets %}{% endblock stylesheets %}
 
+  {# Classic script after the stylesheets: the parser waits for them before the <body>. Module
+     scripts don't make it wait, and Firefox shows the page unstyled if anything (devtools,
+     an extension) reads the layout before the stylesheets are loaded. #}
+  <script>0</script>
 </head>
 <body class="hold-transition accent-orange
   {% if user is defined and user.dark_theme %}
@@ -30,16 +31,7 @@
 
   {% block content %}{% endblock content %}
 
-  <!-- jQuery -->
-  <script src="/static/assets/plugins/jquery/jquery.min.js"></script>
-  <!-- Bootstrap 4 -->
-  <script src="/static/assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-  <!-- AdminLTE App -->
-  <script src="/static/assets/js/adminlte.min.js"></script>
-  <!-- Grepmarx common scripts -->
-  {{ vite_asset("src/common.ts") }}
-
-  <!-- Specific Page JS goes HERE  -->
+  <!-- Page specific elements (flash messages: toasts.html) -->
   {% block javascripts %}{% endblock javascripts %}
 
 </body>

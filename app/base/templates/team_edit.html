@@ -3,9 +3,9 @@
 {% block title %} Teams Group {% endblock %}
 
 <!-- Specific Page CSS goes HERE  -->
+{% block page_script %}{{ vite_asset("src/pages/team_edit.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
-<link rel="stylesheet" href="/static/assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
-<link rel="stylesheet" href="/static/assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
 
 <style>
     .scrollable-list {
@@ -152,33 +152,6 @@
 {% endblock content %}
 
 {% block javascripts %}
-<!-- DataTables -->
-<script src="/static/assets/plugins/datatables/dataTables.min.js"></script>
-<script src="/static/assets/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/dataTables.responsive.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/responsive.bootstrap4.min.js"></script>
-<script type="text/javascript">
-    var inputElement = document.getElementById('myInput');
-
-    // Écoute de l'événement de saisie sur l'élément input
-    inputElement.addEventListener('input', function() {
-        // Récupération de la valeur entrée dans l'input
-        var valeur = inputElement.value;
-
-        // Modification de la largeur de l'input en fonction de la longueur de la valeur
-        inputElement.style.width = (valeur.length * 10) + 'px'; // Par exemple, multiplier la longueur par 10 pixels
-    });
-
-    var dataTable = $('#member-list-table');
-    $(document).ready(function () {
-    dataTable.DataTable({
-        "order": [
-        [0, "desc"]
-    ]
-    });
-    });
-
-</script>
 
 {% endblock javascripts %}
 

@@ -4,9 +4,9 @@
 {% if edit %}Edit rule pack{% else %}Create rule pack{% endif %}
 {% endblock %}
 
+{% block page_script %}{{ vite_asset("src/pages/rules_packs_edit.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
-<link rel="stylesheet" href="/static/assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
-<link rel="stylesheet" href="/static/assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
 {% endblock stylesheets %}
 
 {% block content %}
@@ -283,110 +283,4 @@
 <!-- Specific Page JS goes HERE  -->
 {% block javascripts %}
 {% include 'toasts.html' %}
-<!-- DataTables -->
-<script src="/static/assets/plugins/datatables/dataTables.min.js"></script>
-<script src="/static/assets/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/dataTables.responsive.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/responsive.bootstrap4.min.js"></script>
-<script type="text/javascript">
-    /* Initialize datatable */
-    var dataTable = $('#rules-list-table');
-    $(document).ready(function () {
-        dataTable.DataTable({
-            paging: false,
-            // search box only (replaces the DataTables 1 `dom: 'ft'`)
-            layout: {
-                topStart: null,
-                topEnd: 'search',
-                bottomStart: null,
-                bottomEnd: null
-            },
-            columnDefs: [{
-                orderable: false,
-                targets: 0
-            }],
-            order: [[1, 'desc']]
-        });
-        refreshSelectedLines();
-    });
-
-    function filterRules(selectedLanguage) {
-        var dataTable = $('#rules-list-table').DataTable();
-        
-        allFilters = document.getElementsByClassName("l-filter");
-        for (var i = 0; i < allFilters.length; i++) {
-            allFilters[i].classList.remove("text-orange");
-            allFilters[i].classList.add("text-gray");
-        }
-
-        if (selectedLanguage != "clear") {
-            filter = document.getElementById("filter-" + selectedLanguage);
-            filter.classList.remove("text-gray");
-            filter.classList.add("text-orange");
-        }
-
-        if (selectedLanguage == "clear") {
-            dataTable.columns(4).search('').draw();
-        } else {
-            dataTable.columns(4).search('(^|,| )' + selectedLanguage + '($|,| )', {
-                regex: true,
-                smart: false,
-                caseInsensitive: true
-            }).draw();
-        }
-    }
-
-    /* Convert dataTable's controls to bootstrap
-    document.getElementsByClassName("dataTable-top")[0].classList.add("row");
-    document.getElementsByClassName("dataTable-bottom")[0].classList.add("row");
-
-    var element = document.getElementsByClassName("dataTable-dropdown")[0];
-    if (element) {
-        var parent = element.parentNode;
-        var wrapper = document.createElement('div');
-        wrapper.classList.add("col-sm-12");
-        wrapper.classList.add("col-md-6");
-        parent.replaceChild(wrapper, element);
-        wrapper.appendChild(element);
-    }
-
-    var element = document.getElementsByClassName("dataTable-search")[0];
-    if (element) {
-    var parent = element.parentNode;
-    var wrapper = document.createElement('div');
-    wrapper.classList.add("col-sm-12");
-    wrapper.classList.add("col-md-6");
-    parent.replaceChild(wrapper, element);
-    wrapper.appendChild(element);
-    }
-
-    var element = document.getElementsByClassName("dataTable-info")[0];
-    if (element) {
-    var parent = element.parentNode;
-    var wrapper = document.createElement('div');
-    wrapper.classList.add("col-sm-12");
-    wrapper.classList.add("col-md-6");
-    parent.replaceChild(wrapper, element);
-    wrapper.appendChild(element);
-    }
-
-    var element = document.getElementsByClassName("dataTable-pagination")[0];
-    if (element) {
-    var parent = element.parentNode;
-    var wrapper = document.createElement('div');
-    wrapper.classList.add("col-sm-12");
-    wrapper.classList.add("col-md-6");
-    parent.replaceChild(wrapper, element);
-    wrapper.appendChild(element);
-    }*/
-
-
-    /* Workaround for selected lines not being saved during datable navigation
-    dataTable.on('datatable.sort', function () {
-        refreshSelectedLines()
-    });
-    dataTable.on('datatable.page', function () {
-        refreshSelectedLines()
-    });*/
-</script>
 {% endblock javascripts %}

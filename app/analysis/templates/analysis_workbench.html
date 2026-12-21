@@ -2,8 +2,14 @@
 
 {% block title %} Analysis Workbench {% endblock %}
 
+{# Workbench special display: collapsed mini sidebar, no header nor footer #}
+{% block body_class %}sidebar-mini sidebar-collapse{% endblock body_class %}
+{% block header %}{% endblock header %}
+{% block footer %}{% endblock footer %}
+
+{% block page_script %}{{ vite_asset("src/pages/workbench.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
-<link rel="stylesheet" href="/static/assets/plugins/enlighterjs/css/enlighterjs.min.css" />
 <link rel="stylesheet" href="/static/assets/css/grepmarx-workbench.css" />
 {% endblock stylesheets %}
 
@@ -74,21 +80,8 @@
 {% endblock content %}
 
 {% block javascripts %}
-<script type="text/javascript" src="/static/assets/plugins/split/split.min.js"></script>
-<script type="text/javascript" src="/static/assets/plugins/enlighterjs/enlighterjs.min.js"></script>
-<script type="text/javascript" src="/static/assets/plugins/mark/mark.min.js"></script>
-{{ vite_asset("src/workbench.ts") }}
-<script type="text/javascript">
-    // Workbench special display: activate the mini-sidebar and remove header/footer
-    document.body.classList.add("sidebar-mini");
-    document.body.classList.add("sidebar-collapse");
-    document.getElementsByClassName("main-header")[0].remove();
-    document.getElementsByClassName("main-footer")[0].remove();
-    // Init : show the code of the first occurence and occurences of the first vulnerability
-    // (after DOMContentLoaded: the workbench module script defines these functions)
-    document.addEventListener('DOMContentLoaded', () => {
-        ajaxOccurenceCode(null, '{{ vulnerabilities[0].detections[0].id }}');
-        ajaxOccurencesTable(null, '{{ vulnerabilities[0].id }}');
-    });
+{# Initial display: the first vulnerability's occurences and code #}
+<script type="application/json" id="workbench-data">
+{{ {"vulnerability": vulnerabilities[0].id | string, "detection": vulnerabilities[0].detections[0].id | string} | tojson }}
 </script>
 {% endblock javascripts %}

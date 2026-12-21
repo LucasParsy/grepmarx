@@ -14,9 +14,10 @@ local file ignored by git: read it before starting work and keep it updated.
 Layout: `app/` holds the blueprints `base` (auth, dashboard, teams), `administration`
 (users, rule repos, LDAP), `projects`, `analysis` (scans, workbench, celery task in
 `analysis/util.py`) and `rules`; `config.py`, `constants.py` (tool paths, statuses);
-`app/third-party/` holds the vendored binaries. `frontend/src/` (TypeScript page scripts,
-bundled by Vite into `app/base/static/dist/`; `package.json`, `vite.config.ts`, `tsconfig.json` at the
-root). `migrations/` (Alembic via
+`app/third-party/` holds the vendored binaries. `frontend/src/` (TypeScript: `common.ts`,
+one entry per page in `pages/`, helpers in `lib/`; bundled by Vite into `app/base/static/dist/`),
+`frontend/vendor/adminlte/` (AdminLTE 3.2, vendored); `package.json`, `vite.config.ts`,
+`tsconfig.json` at the root. `migrations/` (Alembic via
 Flask-Migrate), `tests/` (pytest suite), `tools/compare/` (before/after comparison of the
 HTML), `tools/ui-check/` (before/after comparison in headless chromium),
 `docker/alpine/` (single-container image + devcontainer), `Dockerfile` +
@@ -32,9 +33,9 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
   `~/.vscode-server/extensions/charliermarsh.ruff-*/bundled/libs/bin/ruff`.
 - Type-annotate new or rewritten functions (at least signatures). Code must run on
   Python 3.15 (devcontainer, Alpine image and main Dockerfile).
-- Page scripts are TypeScript only (`frontend/src/`, strict mode), with async/await; no new
-  `.js` file or inline script beyond small page glue in templates. Check with
-  `npm run build` (runs `tsc`, then Vite).
+- Page scripts are TypeScript only (`frontend/src/`, strict mode), with async/await; no
+  `.js` file nor inline `<script>` in templates (only inline handlers calling `expose()`d
+  functions, JSON data blocks, and the base templates' `<script>0</script>`). Check with `npm run build` (runs `tsc`, then Vite).
 - Every change is verified with the test suite; tests are adapted with each feature
   (e.g. the future REST API will need its own tests and fixtures).
 
@@ -57,6 +58,10 @@ HTML), `tools/ui-check/` (before/after comparison in headless chromium),
   directory, so run the app from the repo root.
 - Frontend: `npm ci` (postCreateCommand), then `npm run build`; the "Grepmarx Debug"
   compound also runs `npm run watch` (rebuild on change, no type check: reload the page).
+  The watcher doesn't reload `vite.config.ts`, new packages or new page entries (the entry list is
+  read at start): restart it after changing them.
+  While it runs, other builds of the project (`npm run build`, the test session's rebuild)
+  stop with "Found another Vite build process".
 - The supervisord `app:web` / `app:worker` programs are for the `app` image only
   (`/opt/grepmarx` doesn't exist in the devcontainer).
 
@@ -74,7 +79,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 155 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 161 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -183,21 +188,31 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   forms carrying `ConfirmForm`'s token.
 - WTForms 3.3: choices are `SelectChoice` objects; templates read
   `choice.value` / `choice.label` (tuple unpacking breaks).
-- Page scripts (Vite): templates load a bundle with `{{ vite_asset("src/<entry>.ts") }}`
-  (`app/base/vite.py`, reads `dist/.vite/manifest.json`; entries listed in `vite.config.ts`).
-  Bundles are ES modules: they run deferred (after parsing, before DOMContentLoaded) and
-  create no globals, so functions called from inline handlers are put on `window` with
-  `expose()` (`frontend/src/lib/expose.ts`), and inline code calling them while the page
-  loads waits for `DOMContentLoaded` (or `$(document).ready`). Vendored libraries used as
-  globals (Split.js, EnlighterJS, mark.js, the pages' DataTable) are typed in
-  `frontend/src/vendored.d.ts`. `dist/` is git-ignored: the Dockerfiles build it in a
-  `node:24-alpine` stage; the comparison tools build each tree (`tools/frontend-build.sh`).
-- Frontend libraries are vendored (not managed by npm yet) in `app/base/static/assets/plugins/`, only
-  the files the templates load: AdminLTE 3.2 / Bootstrap 4.6 (so jQuery stays on 3.x),
-  DataTables 2 (`dataTables.min.js`, `layout` instead of `dom`) + Responsive 3, Chart.js 4
-  (`chart.umd.min.js`), Select2, Font Awesome 6, devicon (CSS + fonts only). To upgrade,
-  `npm pack` the package in a temp dir and copy the dist files.
-  `test_template_assets_are_served` checks every asset path in the templates.
+- Page scripts (Vite): each page loads one entry in its `<head>`, `{% block page_script %}{{
+  vite_asset("src/pages/<page>.ts") }}{% endblock %}`, or `src/common.ts` (base templates' default).
+  Every page entry starts with `import "../common"` (jQuery, Bootstrap, AdminLTE, Font Awesome,
+  devicon, flash message toasts, shared functions); `vite_asset()` (`app/base/vite.py`, reads
+  `dist/.vite/manifest.json`) writes the stylesheet links of the entry and its chunks, then the
+  module script. The base templates end their `<head>` with a classic `<script>0</script>`, after
+  all the stylesheets: it makes the parser wait for them (module scripts don't), otherwise Firefox
+  can show the page unstyled while they load. Entries are every file of `frontend/src/pages/` (`vite.config.ts`). Bundles are
+  ES modules: they run deferred (after parsing, before DOMContentLoaded) and create no globals:
+  functions called from inline handlers (`onclick`, also in fetched fragments) are put on `window`
+  with `expose()` (`frontend/src/lib/expose.ts`). Templates pass data to the page script as JSON:
+  `<script type="application/json" id="…">{{ data | tojson }}</script>`, read with `jsonData()`
+  (`lib/dom.ts`); flash messages are hidden `[data-flash]` elements (`toasts.html`). `dist/` is
+  git-ignored: the Dockerfiles build it in a `node:24-alpine` stage; the comparison tools build
+  each tree (`tools/frontend-build.sh`).
+- Frontend libraries are npm `dependencies` pinned to exact versions (`package.json` + lock),
+  imported by the scripts (their CSS too: Vite emits the fonts they reference): jQuery 3
+  (Bootstrap 4.6 / AdminLTE 3.2 need it), Bootstrap 4.6 (`bootstrap.bundle.js`), DataTables 2
+  (`layout` instead of `dom`) + Responsive 3 with their Bootstrap 4 styling (`lib/datatables.ts`),
+  Chart.js 4 (`chart.js/auto`), Select2 (`select2.full.js`, a factory: `select2(window, $)`), Font
+  Awesome 6, devicon, EnlighterJS (a global script: `vite.config.ts` appends its export), mark.js,
+  Split.js. Types: their own, `@types/jquery`, and `frontend/src/vendored.d.ts` for the others. To
+  upgrade: `npm install -E <package>@<version>`. AdminLTE 3.2 stays vendored in
+  `frontend/vendor/adminlte/` (its npm package pulls ~60 dependencies and runs a postinstall
+  script). `test_template_assets_are_served` checks every asset of the templates.
 - Debugging on Python 3.15: debugpy's default `sys.monitoring` tracer crashes when an
   exception leaves a generator expression (WTForms does it); `.vscode/launch.json` sets
   `PYDEVD_USE_SYS_MONITORING=0`. Keep it for any new launch configuration.

@@ -155,7 +155,7 @@ def pages():
         ("repos_add", "/repos/add"),
         ("team_add", "/teams_setting/add"),
         ("theme", "/switch-theme"),
-        ("static_css", "/static/assets/css/adminlte.min.css"),
+        ("static_css", "/static/assets/css/grepmarx-common.css"),
     ]:
         get(n, u)
 

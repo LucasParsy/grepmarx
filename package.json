@@ -9,7 +9,23 @@
     "typecheck": "tsc"
   },
   "devDependencies": {
+    "@types/jquery": "3.5.34",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "6.7.2",
+    "bootstrap": "4.6.2",
+    "chart.js": "4.6.3",
+    "datatables.net": "2.3.8",
+    "datatables.net-bs4": "2.3.8",
+    "datatables.net-responsive": "3.0.8",
+    "datatables.net-responsive-bs4": "3.0.8",
+    "devicon": "2.18.0",
+    "enlighterjs": "3.4.0",
+    "jquery": "3.8.0",
+    "mark.js": "8.11.1",
+    "select2": "4.2.0",
+    "split.js": "1.6.5"
   }
 }

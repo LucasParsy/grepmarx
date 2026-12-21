@@ -3,6 +3,8 @@
 {% block title %} Projects {% endblock %}
 
 <!-- Specific Page CSS goes HERE  -->
+{% block page_script %}{{ vite_asset("src/pages/analysis_scans_new.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
 {% endblock stylesheets %}
 
@@ -210,53 +212,11 @@
 <!-- Specific Page JS goes HERE  -->
 {% block javascripts %}
 {% include 'toasts.html' %}
-<!-- ChartJS -->
-<script src="/static/assets/plugins/chart.js/chart.umd.min.js"></script>
-
-<script type="text/javascript">
-
-    var data_labels = [
-        {% for c_top10 in top_language_lines_counts(project.latest_snapshot.lines_count, 10) %}
-        "{{ c_top10.language }}",
-        {% endfor %}
-    ];
-
-    var data_values = [
-        {% for c_top10 in top_language_lines_counts(project.latest_snapshot.lines_count, 10) %}
-        {{ (c_top10.code_count / project.latest_snapshot.lines_count.total_code_count * 100) | round | int }},
-        {% endfor %}
-    ];
-
-    document.addEventListener("DOMContentLoaded", function () {
-        // Doughnut chart
-        new Chart(document.getElementById("ct-chart-languages"), {
-            type: "doughnut",
-            data: {
-                labels: data_labels,
-                datasets: [{
-                    data: data_values,
-                    borderColor: "transparent",
-                    backgroundColor: [
-                        "#3f6791",
-                        "#6c757d",
-                        "#00bc8c",
-                        "#17a2b8",
-                        "#f39c12"
-                    ],
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                cutoutPercentage: 65,
-                plugins: {
-                legend: {
-                    position: "right"
-                }
-            },
-            }
-        });
-    });
-
+{# Languages chart: the 10 main languages and their lines of code #}
+{% set top_languages = top_language_lines_counts(project.latest_snapshot.lines_count, 10) %}
+<script type="application/json" id="languages-chart-data">
+{{ {"labels": top_languages | map(attribute="language") | list,
+    "lines": top_languages | map(attribute="code_count") | list,
+    "total": project.latest_snapshot.lines_count.total_code_count} | tojson }}
 </script>
 {% endblock javascripts %}

@@ -8,8 +8,10 @@
 //   status, problems   HTTP status; JS exceptions, console errors/warnings, failed requests
 //                      and responses >= 400 (server origin stripped, so runs on different
 //                      ports compare)
-//   versions           jQuery, DataTables, Responsive, Chart.js versions loaded
-//   tables             DataTables on the page, as "<id>:<rows after search>/<rows>"
+//   versions           jQuery, DataTables, Responsive, Chart.js versions, when loaded as
+//                      globals (classic scripts; bundled libraries show null)
+//   tables             DataTables on the page (from the DOM, so bundled ones count too), as
+//                      "<id>:<rows shown>|<DataTables info text>"
 //   canvases           chart canvases with their drawn size
 //   select2, fonts     Select2 containers, web fonts actually loaded
 // The "interactions" entry exercises the rule pack page: language filter (regex column
@@ -81,8 +83,11 @@ for (const path of PAGES) {
         responsive: dt && dt.Responsive ? dt.Responsive.version : null,
         chart: window.Chart ? window.Chart.version : null,
       },
-      tables: dt ? Array.from(document.querySelectorAll("table")).filter(t => dt.isDataTable(t))
-        .map(t => { const api = new dt.Api(t); return `${t.id}:${api.rows({ search: "applied" }).count()}/${api.rows().count()}`; }) : [],
+      tables: Array.from(document.querySelectorAll(".dt-container table.dataTable")).map(t => {
+        const shown = Array.from(t.tBodies[0].rows).filter(r => !r.querySelector(".dt-empty")).length;
+        const info = t.closest(".dt-container").querySelector(".dt-info");
+        return `${t.id}:${shown}|${info ? info.textContent.trim() : ""}`;
+      }),
       canvases: Array.from(document.querySelectorAll("canvas")).map(c => `${c.id}:${c.width}x${c.height}`),
       select2: document.querySelectorAll(".select2-container").length,
       fonts: [...new Set(Array.from(document.fonts).filter(f => f.status === "loaded")
@@ -100,8 +105,10 @@ await page.goto(`${base}/rules/packs/edit/1`, { waitUntil: "networkidle0" });
 let interactions;
 try {
   interactions = await page.evaluate(() => {
-    const api = $("#rules-list-table").DataTable();
-    const count = () => api.rows({ search: "applied" }).count();
+    // From the DOM and the page's exposed functions (the DataTable isn't a global); the
+    // table has no paging: every filtered row is shown
+    const table = document.getElementById("rules-list-table");
+    const count = () => Array.from(table.tBodies[0].rows).filter(r => !r.querySelector(".dt-empty")).length;
     const selected = () => document.getElementById("datatable-selection").value.split(",").filter(x => x).length;
     const result = { rows: count(), perLanguage: {} };
     for (const el of document.querySelectorAll(".l-filter")) {
@@ -115,8 +122,8 @@ try {
     result.selectedAfterSwitch = selected();
     switchPageSelection();
     result.selectedAfterSecondSwitch = selected();
-    api.order([2, "asc"]).draw();
-    result.firstRuleSorted = api.cell(0, 2).data().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    table.tHead.rows[0].cells[2].click(); // sort by the third column, ascending
+    result.firstRuleSorted = table.tBodies[0].rows[0].cells[2].textContent.replace(/\s+/g, " ").trim().slice(0, 60);
     return result;
   });
 } catch (e) {

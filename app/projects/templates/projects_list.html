@@ -6,9 +6,9 @@
 {% block body_class %} sidebar-mini {% endblock body_class %}
 
 <!-- Specific Page CSS goes HERE  -->
+{% block page_script %}{{ vite_asset("src/pages/projects_list.ts") }}{% endblock page_script %}
+
 {% block stylesheets %}
-<link rel="stylesheet" href="/static/assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
-<link rel="stylesheet" href="/static/assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
 {% endblock stylesheets %}
 
 {% block content %}
@@ -370,33 +370,4 @@
 <!-- Specific Page JS goes HERE  -->
 {% block javascripts %}
 {% include 'toasts.html' %}
-<!-- DataTables -->
-<script src="/static/assets/plugins/datatables/dataTables.min.js"></script>
-<script src="/static/assets/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/dataTables.responsive.min.js"></script>
-<script src="/static/assets/plugins/datatables-responsive/js/responsive.bootstrap4.min.js"></script>
-<script type="text/javascript">
-    /* Initialize datatable */
-    var dataTable = $('#projects-list-table');
-    $(document).ready(function () {
-        dataTable.DataTable({
-            /*columnDefs: [{
-                orderable: false,
-                targets: 0
-            }],*/
-            "order": [
-                [0, "desc"]
-            ]
-        });
-    });
-
-    /* Activate auto-refresh if a project is Analyzing or Pending (after DOMContentLoaded:
-       the common module script defines checkAnalysisProgress) */
-    document.addEventListener('DOMContentLoaded', () => {
-        if (document.getElementsByClassName("check-status").length > 0) {
-            checkAnalysisProgress();
-        }
-    });
-
-</script>
 {% endblock javascripts %}

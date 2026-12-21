@@ -717,7 +717,11 @@ def analysis_inspector(inspector_id):
     # Check if the user has access to the project
     if not has_access(current_user, appinspector.analysis.project):
         return render_template("403.html"), 403
-    return render_template("app_inspector.html", user=current_user, appinspector=appinspector)
+    # The matches' tags, for the page script (feature icons)
+    matches = [{"id": match.id, "tags": match.tags or ""} for match in appinspector.match]
+    return render_template(
+        "app_inspector.html", user=current_user, appinspector=appinspector, matches=matches
+    )
 
 
 @blueprint.route("/analysis/inspector/excerpt/<tag_id>")
