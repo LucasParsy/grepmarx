@@ -115,11 +115,13 @@ mark, .mark {
     padding: 0.25rem 0.5rem;
 }
 
+/* On its own line under the toolbar */
 .results-selection {
     display: flex;
+    flex-basis: 100%;
     align-items: center;
+    justify-content: flex-end;
     gap: 0.5rem;
-    margin-left: auto;
 }
 
 .results-selection select {
@@ -146,6 +148,15 @@ mark, .mark {
     max-width: 20rem;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* Name of the selected saved filter */
+.saved-filters-label {
+    display: inline-block;
+    max-width: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
 }
 
 /* Popover editing a filter, placed by the page script */

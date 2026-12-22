@@ -65,6 +65,12 @@ export class ResultsFilters {
     });
   }
 
+  /** Replace all the filters, without calling onChange. */
+  replace(filters: Filters): void {
+    this.filters = filters;
+    this.showChips();
+  }
+
   /** Set the filter of a field (null: none). */
   set(name: string, filter: Record<string, unknown> | null): void {
     const { [name]: previous, ...others } = this.filters;

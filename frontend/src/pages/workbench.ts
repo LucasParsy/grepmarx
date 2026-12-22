@@ -2,7 +2,7 @@
  * Copyright (c) 2021 - present Orange Cyberdefense
  *
  * Workbench page (analysis_workbench.html): split panes, results table (grouping, filters,
- * search, columns, selection, bulk triage), code view with the matched code highlighted, triage (status changes and
+ * search, saved filters, columns, selection, bulk triage), code view with the matched code highlighted, triage (status changes and
  * comments).
  */
 
@@ -15,7 +15,8 @@ import Split from "split.js";
 import { byId, fetchHtml, jsonData } from "../lib/dom";
 import { expose } from "../lib/expose";
 import { ResultsFilters } from "../lib/results_filters";
-import { type FieldInfo, ResultsTable, type Status } from "../lib/results_table";
+import { type FieldInfo, type ResultsQuery, ResultsTable, type Status } from "../lib/results_table";
+import { SavedFilters } from "../lib/saved_filters";
 
 interface WorkbenchData {
   analysis_id: number;
@@ -405,10 +406,16 @@ byId("group-picker-menu").addEventListener("click", (event) => {
   } else if (groupBy.length < data.max_group_fields) {
     groupBy = [...groupBy, name];
   }
-  localStorage.setItem(GROUP_BY_KEY, JSON.stringify(groupBy));
-  showGroupPicker();
+  setGroupBy(groupBy);
   void table.load({ groupBy });
 });
+
+/** Save and show a grouping in the picker. */
+function setGroupBy(names: string[]): void {
+  groupBy = names;
+  localStorage.setItem(GROUP_BY_KEY, JSON.stringify(groupBy));
+  showGroupPicker();
+}
 
 // ------------ Filters, search
 
@@ -433,6 +440,20 @@ byId("results-search").addEventListener("input", (event) => {
     SEARCH_DELAY_MS,
   );
 });
+
+/** Show a saved filter: in the search box, the chips and the group picker, then the results. */
+function applyQuery(query: Partial<ResultsQuery>): void {
+  window.clearTimeout(searchTimer);
+  const active = query.filters ?? {};
+  byId<HTMLInputElement>("results-search").value = String(active.any?.contains ?? "");
+  filters.replace(active);
+  if (query.groupBy !== undefined) {
+    setGroupBy(query.groupBy);
+  }
+  void table.load(query);
+}
+
+new SavedFilters({ current: () => table.currentQuery(), onApply: applyQuery });
 
 // ------------ Shown columns
 

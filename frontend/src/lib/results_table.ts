@@ -261,6 +261,11 @@ export class ResultsTable {
     options.table.addEventListener("change", (event) => void this.onStatusChange(event));
   }
 
+  /** What the table shows. */
+  currentQuery(): ResultsQuery {
+    return this.query;
+  }
+
   /** Ids of the selected rows. */
   selectedIds(): number[] {
     return [...this.selected];
