@@ -32,13 +32,7 @@ html {
     background-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAFAQMAAABo7865AAAABlBMVEVHcEzMzMzyAv2sAAAAAXRSTlMAQObYZgAAABBJREFUeF5jOAMEEAIEEFwAn3kMwcB6I2AAAAAASUVORK5CYII=');
 }
 
-.gutter.gutter-horizontal {
-    cursor: col-resize;
-    background-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAeCAYAAADkftS9AAAAIklEQVQoU2M4c+bMfxAGAgYYmwGrIIiDjrELjpo5aiZeMwF+yNnOs5KSvgAAAABJRU5ErkJggg==');
-}
-
-.split.split-horizontal,
-.gutter.gutter-horizontal {
+.split.split-horizontal {
     float: left;
     height: 100%;
     width: 100%;
@@ -52,18 +46,6 @@ html {
 
 .dark-mode .split-panel-block {
     color: var(--light);
-}
-
-.split-bottom {
-    float: left;
-    height: 100%;
-    z-index: 10; 
-    position: relative; 
-    background: #f4f6f9;
-}
-
-.dark-mode .split-bottom {
-    background: #454d55;
 }
 
 /* ------------ Workbench styles */
@@ -300,36 +282,9 @@ mark, .mark {
     width: 200px;
 }
 
-/* Force englighter.js font and background
-.enlighter {
-    font-size: 1.05em !important;
-    background-color: white !important;
-}*/
-
 /* Fix table-head-fixed thead font color in dark mode */
 .dark-mode .table.table-head-fixed thead tr:nth-child(1) th {
     color: white;
-}
-
-/* Occurences table fixed columns sizes */
-.th-col-width-30 {
-    width: 30%;
-}
-
-.th-col-width-25 {
-    width: 25%;
-}
-
-.th-col-width-20 {
-    width: 20%;
-}
-
-.th-col-width-10 {
-    width: 10%;
-}
-
-.th-col-width-5 {
-    width: 5%;
 }
 
 /* Occurences table displays values on one line */
@@ -345,11 +300,6 @@ mark, .mark {
     overflow: hidden;
     text-overflow: ellipsis;
     /*padding: 0.5em;*/
-}
-
-/* Occurence table links style */
-.occurences-table a {
-    text-decoration: none;
 }
 
 /* Occurence code snippet style */
@@ -387,24 +337,6 @@ mark, .mark {
 
 .tr-occurence.false-positive.active {
     background-color: #2b6a0030 !important;
-}
-
-/* ------------ Loading div syles */
-
-.loader {
-    position: fixed;
-    visibility: hidden;
-    z-index: 1;
-    width: 100%;
-    background-color: rgb(255, 255, 255);
-    display: block;
-    height: 100%;
-    margin: 0;
-}
-
-.loader-wheel {
-    margin-top: 100px;
-    margin-left: 40%;
 }
 
 /* Status select, then the agent icon on the same line */

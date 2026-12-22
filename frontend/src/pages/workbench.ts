@@ -2,21 +2,23 @@
  * Copyright (c) 2021 - present Orange Cyberdefense
  *
  * Workbench page (analysis_workbench.html): split panes, results table (grouping, filters,
- * search, saved filters, columns, selection, bulk triage), code view with the matched code highlighted, triage (status changes and
- * comments).
+ * search, saved filters, columns, selection, bulk triage), code view with the matched code
+ * highlighted, triage (status changes and comments).
  */
 
-import { showToast } from "../common";
+import { showError, showToast } from "../common";
 import $ from "jquery";
 import "enlighterjs/dist/enlighterjs.min.css";
 import EnlighterJS from "enlighterjs/dist/enlighterjs.min.js";
 import Mark from "mark.js";
 import Split from "split.js";
-import { byId, fetchHtml, jsonData } from "../lib/dom";
+import { byId, element, fetchHtml, jsonData } from "../lib/dom";
 import { expose } from "../lib/expose";
 import { ResultsFilters } from "../lib/results_filters";
-import { type FieldInfo, type ResultsQuery, ResultsTable, type Status } from "../lib/results_table";
+import type { FieldInfo, Status } from "../lib/results_columns";
+import { type ResultsQuery, ResultsTable } from "../lib/results_table";
 import { SavedFilters } from "../lib/saved_filters";
+import { savedValue, saveValue } from "../lib/storage";
 
 interface WorkbenchData {
   analysis_id: number;
@@ -228,12 +230,8 @@ const COLUMN_WIDTHS_KEY = "grepmarx.workbench.columnWidths";
 
 /** Column widths saved in the browser: `{column id: pixels}`. */
 function savedWidths(): Record<string, number> {
-  try {
-    const saved = Object.entries(JSON.parse(localStorage.getItem(COLUMN_WIDTHS_KEY) ?? "{}") ?? {});
-    return Object.fromEntries(saved.filter((entry): entry is [string, number] => typeof entry[1] === "number"));
-  } catch {
-    return {}; // invalid saved value
-  }
+  const saved = Object.entries(savedValue(COLUMN_WIDTHS_KEY) ?? {});
+  return Object.fromEntries(saved.filter((entry): entry is [string, number] => typeof entry[1] === "number"));
 }
 
 const columnWidths = savedWidths();
@@ -251,7 +249,7 @@ const table = new ResultsTable({
   onDetails: (row) => void ajaxOccurenceDetails(row.id),
   onFilter: (field, button) => filters.open(field, button),
   columnWidths,
-  onResize: () => localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths)),
+  onResize: () => saveValue(COLUMN_WIDTHS_KEY, columnWidths),
   onChange: showSelection,
 });
 
@@ -271,7 +269,7 @@ async function submitTriageStatus(form: HTMLFormElement, occurenceId: string): P
   try {
     await table.setStatus([Number(occurenceId)], Number(field("status")), field("reason") || undefined);
   } catch (error) {
-    showToast("error", `Status not saved: ${error instanceof Error ? error.message : String(error)}`);
+    showError("Status not saved", error);
   }
   await ajaxOccurenceDetails(occurenceId);
 }
@@ -287,7 +285,7 @@ async function submitComment(form: HTMLFormElement, occurenceId: string): Promis
     });
     byId("modal-occurence-details").innerHTML = await response.text();
   } catch (error) {
-    console.error("Error:", error);
+    showError("Comment not saved", error);
   }
 }
 
@@ -297,10 +295,6 @@ function showSelection(selected: number, total: number): void {
   byId("results-total").textContent = `${total} result${total === 1 ? "" : "s"}`;
   byId("selection-actions").classList.toggle("d-none", selected === 0);
   byId("selection-count").textContent = `${selected} selected`;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 byId("selection-clear").addEventListener("click", () => table.clearSelection());
@@ -313,7 +307,7 @@ byId("bulk-status-apply").addEventListener("click", async () => {
     reasonInput.value = "";
     showToast("success", `Status changed on ${changed} finding${changed === 1 ? "" : "s"}.`);
   } catch (error) {
-    showToast("error", `Status not saved: ${errorText(error)}`);
+    showError("Status not saved", error);
   }
 });
 
@@ -326,7 +320,7 @@ byId("bulk-comment-form").addEventListener("submit", async (event) => {
     $("#modal-bulk-comment").modal("hide");
     showToast("success", `Comment added to ${commented} finding${commented === 1 ? "" : "s"}.`);
   } catch (error) {
-    showToast("error", `Comment not saved: ${errorText(error)}`);
+    showError("Comment not saved", error);
   }
 });
 
@@ -340,12 +334,8 @@ const groupable = data.fields.filter((field) => field.groupable);
 
 /** List of names saved in the browser, without the unknown ones (null: nothing saved). */
 function savedNames(key: string, known: string[]): string[] | null {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    return Array.isArray(saved) ? saved.filter((name) => known.includes(name)) : null;
-  } catch {
-    return null; // invalid saved value
-  }
+  const saved = savedValue(key);
+  return Array.isArray(saved) ? saved.filter((name) => known.includes(name)) : null;
 }
 
 let groupBy =
@@ -356,23 +346,16 @@ let groupBy =
 function buildGroupPicker(): void {
   const menu = byId("group-picker-menu");
   for (const field of groupable) {
-    const item = document.createElement("button");
+    const item = element("button", "dropdown-item d-flex justify-content-between align-items-center");
     item.type = "button";
-    item.className = "dropdown-item d-flex justify-content-between align-items-center";
     item.dataset.field = field.name;
-    const badge = document.createElement("span");
-    badge.className = "badge badge-primary ml-3";
-    item.append(field.label, badge);
+    item.append(field.label, element("span", "badge badge-primary ml-3"));
     menu.append(item);
   }
-  const divider = document.createElement("div");
-  divider.className = "dropdown-divider";
-  const clear = document.createElement("button");
+  const clear = element("button", "dropdown-item", "No grouping");
   clear.type = "button";
-  clear.className = "dropdown-item";
   clear.dataset.field = "";
-  clear.textContent = "No grouping";
-  menu.append(divider, clear);
+  menu.append(element("div", "dropdown-divider"), clear);
 }
 
 /** Show the grouping: label "A › B › C", menu items numbered in the order picked (updated in
@@ -413,17 +396,15 @@ byId("group-picker-menu").addEventListener("click", (event) => {
 /** Save and show a grouping in the picker. */
 function setGroupBy(names: string[]): void {
   groupBy = names;
-  localStorage.setItem(GROUP_BY_KEY, JSON.stringify(groupBy));
+  saveValue(GROUP_BY_KEY, groupBy);
   showGroupPicker();
 }
 
 // ------------ Filters, search
 
 for (const field of data.fields) {
-  const item = document.createElement("button");
+  const item = element("button", "dropdown-item", field.label);
   item.type = "button";
-  item.className = "dropdown-item";
-  item.textContent = field.label;
   item.addEventListener("click", () => filters.open(field.name, byId("filter-picker")));
   byId("filter-picker-menu").append(item);
 }
@@ -462,18 +443,16 @@ const columns = table.hideableColumns();
 let hiddenColumns = savedNames(HIDDEN_COLUMNS_KEY, columns.map((column) => column.id)) ?? [];
 
 for (const column of columns) {
-  const label = document.createElement("label");
-  label.className = "dropdown-item font-weight-normal mb-0";
-  const checkbox = document.createElement("input");
+  const label = element("label", "dropdown-item font-weight-normal mb-0");
+  const checkbox = element("input", "mr-2");
   checkbox.type = "checkbox";
-  checkbox.className = "mr-2";
   checkbox.checked = !hiddenColumns.includes(column.id);
   checkbox.addEventListener("change", () => {
     hiddenColumns = hiddenColumns.filter((id) => id !== column.id);
     if (!checkbox.checked) {
       hiddenColumns.push(column.id);
     }
-    localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify(hiddenColumns));
+    saveValue(HIDDEN_COLUMNS_KEY, hiddenColumns);
     table.setHiddenColumns(hiddenColumns);
   });
   label.append(checkbox, column.label);

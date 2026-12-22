@@ -4,7 +4,9 @@
  * app/analysis/findings_query.py: `{field: {operator: value}}`, all conditions combined.
  */
 
-import { type FieldInfo, element, type Filters, type Value, valueLabel, type Status } from "./results_table";
+import { element } from "./dom";
+import { type FieldInfo, type Status, type Value, valueLabel } from "./results_columns";
+import type { Filters } from "./results_table";
 
 /** Operators of the text fields, one input each. */
 const TEXT_OPERATORS: Record<string, { label: string; chip: string }> = {

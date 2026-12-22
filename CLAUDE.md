@@ -147,7 +147,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   (`frontend/src/lib/results_table.ts`) is built from them: groups from one `groups` request
   (every combination of the grouped fields), rows a page at a time (`WORKBENCH_PAGE_SIZE`);
   the fields, their labels and enum values come from `findings_query.fields_info()`. Its filters
-  (popover, chips) are in `lib/results_filters.ts`. Rows stay displayed after a status change even
+  (popover, chips) are in `lib/results_filters.ts`, its columns in `lib/results_columns.ts`. Rows stay displayed after a status change even
   if they no longer match: `setStatus()` moves the groups' next offset back so that no row is skipped. Flask's
   `jsonify` sorts object keys: never rely on the key order of an answer.
 - Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),

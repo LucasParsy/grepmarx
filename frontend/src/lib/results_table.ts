@@ -17,40 +17,17 @@
  * open the filter of their field (results_filters.ts).
  */
 
-import { showToast } from "../common";
-import { postJson } from "./dom";
-
-export type Value = string | number | boolean | null;
-
-/** A field of the results (findings_query.fields_info()). */
-export interface FieldInfo {
-  name: string;
-  label: string;
-  kind: "text" | "enum";
-  groupable: boolean;
-  /** Enum values, in display order. */
-  values: Value[];
-}
-
-export interface Status {
-  id: number;
-  name: string;
-}
-
-/** A row: one detection (findings_query.row_dict()). */
-export interface Row {
-  id: number;
-  finding_id: number;
-  vulnerability: string;
-  severity: string;
-  file: string;
-  line_start: number;
-  line_end: number;
-  snippet: string | null;
-  status: number;
-  state: string;
-  agent_triaged: boolean;
-}
+import { showError } from "../common";
+import { element, postJson } from "./dom";
+import {
+  type Column,
+  type FieldInfo,
+  type Row,
+  type Status,
+  tableColumns,
+  type Value,
+  valueNode,
+} from "./results_columns";
 
 /** Filters: `{field: {operator: value}}` (findings_query.filter_conditions()). */
 export type Filters = Record<string, Record<string, unknown>>;
@@ -130,99 +107,18 @@ interface Group {
   sentinel: HTMLTableRowElement | null;
 }
 
-interface Column {
-  id: string;
-  label: string;
-  /** Header text, if shorter than the label. */
-  head?: string;
-  /** Width of the column (fixed table layout); "" for the remaining width. */
-  width: string;
-  /** Field filtered from the header. */
-  field?: string;
-  /** Not shown when the results are grouped by its field (shown by the group headers). */
-  hideGrouped?: boolean;
-  /** Sort key of the header. */
-  sort?: string;
-  render: (row: Row, cell: HTMLTableCellElement) => void;
-}
-
 interface LoadedRow {
   row: Row;
   tr: HTMLTableRowElement;
   group: Group;
 }
 
-const SEVERITY_BADGES: Record<string, string> = {
-  critical: "bg-danger",
-  high: "bg-orange",
-  medium: "bg-warning",
-  low: "bg-info",
-  info: "bg-secondary",
-};
-
 /** Smallest width of a resized column, and of the column taking the remaining width (pixels). */
 const MIN_COLUMN_WIDTH = 40;
 const MIN_FLEXIBLE_WIDTH = 100;
 
-/** Lifecycle states of the findings (app/analysis/lifecycle.py), as of the latest analysis. */
-const STATES: Record<string, { badge: string; title: string }> = {
-  new: { badge: "bg-primary", title: "First detected by the latest analysis" },
-  reopened: { badge: "bg-warning", title: "Detected again after being fixed" },
-  open: { badge: "bg-secondary", title: "Already detected by an earlier analysis" },
-  fixed: { badge: "bg-success", title: "No longer detected" },
-};
-
 /** Row classes of the triage statuses (confirmed, false positive). */
 const STATUS_CLASSES: Record<number, string> = { 1: "confirmed", 2: "false-positive" };
-
-export function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function severityBadge(severity: string, short: boolean): HTMLElement {
-  const badge = element(
-    "span",
-    `badge ${SEVERITY_BADGES[severity] ?? "bg-light"}${short ? " w-20p" : ""}`,
-    short ? severity.charAt(0).toUpperCase() : capitalize(severity),
-  );
-  badge.title = capitalize(severity);
-  return badge;
-}
-
-/** Text of a field's value. */
-export function valueLabel(name: string, value: Value, statuses: Status[]): string {
-  if (value === null) {
-    return "(none)";
-  }
-  switch (name) {
-    case "status":
-      return statuses.find((status) => status.id === value)?.name ?? String(value);
-    case "severity":
-    case "state":
-      return capitalize(String(value));
-    case "agent_triaged":
-      return value ? "Status set by an agent" : "Status not set by an agent";
-    case "vulnerability":
-      return String(value).replace(/[-_]/g, " ");
-    default:
-      return String(value);
-  }
-}
 
 export class ResultsTable {
   private readonly options: ResultsTableOptions;
@@ -287,7 +183,7 @@ export class ResultsTable {
           this.clear();
           this.showMessage("Results not loaded.");
           this.changed();
-          this.fail("Results not loaded", error);
+          showError("Results not loaded", error);
         }
         return;
       }
@@ -414,6 +310,10 @@ export class ResultsTable {
 
   // ------------ Building
 
+  private allColumns(): Column[] {
+    return tableColumns(this.options.statuses, (row) => this.selected.has(row.id));
+  }
+
   private visibleColumns(): Column[] {
     const columns = this.allColumns().filter(
       (column) =>
@@ -430,141 +330,6 @@ export class ResultsTable {
       }
       return chosen === undefined ? column : { ...column, width: `${chosen}px` };
     });
-  }
-
-  private allColumns(): Column[] {
-    const statuses = this.options.statuses;
-    return [
-      {
-        id: "select",
-        label: "",
-        width: "2rem",
-        render: (row, cell) => {
-          cell.className = "results-select-cell";
-          const checkbox = element("input", "results-row-select");
-          checkbox.type = "checkbox";
-          checkbox.checked = this.selected.has(row.id);
-          checkbox.setAttribute("aria-label", "Select");
-          cell.append(checkbox);
-        },
-      },
-      {
-        id: "severity",
-        label: "Severity",
-        head: "Sev.",
-        width: "5rem",
-        field: "severity",
-        hideGrouped: true,
-        sort: "severity",
-        render: (row, cell) => cell.append(severityBadge(row.severity, true)),
-      },
-      {
-        id: "vulnerability",
-        label: "Vulnerability",
-        width: "16%",
-        field: "vulnerability",
-        hideGrouped: true,
-        sort: "vulnerability",
-        render: (row, cell) => {
-          cell.append(this.valueNode("vulnerability", row.vulnerability));
-          cell.title = row.vulnerability;
-        },
-      },
-      {
-        id: "snippet",
-        label: "Snippet",
-        width: "", // the remaining width
-        field: "snippet",
-        sort: "snippet",
-        render: (row, cell) => {
-          cell.append(element("span", "text-monospace text-sm occurence-snippet", row.snippet ?? ""));
-          cell.title = row.snippet ?? "";
-        },
-      },
-      {
-        id: "folder",
-        label: "Folder",
-        width: "14%",
-        field: "file",
-        hideGrouped: true,
-        sort: "folder",
-        render: (row, cell) => {
-          cell.textContent = row.file.slice(0, row.file.lastIndexOf("/") + 1);
-          cell.title = cell.textContent;
-        },
-      },
-      {
-        id: "file",
-        label: "File",
-        width: "12%",
-        field: "file",
-        hideGrouped: true,
-        sort: "file_name",
-        render: (row, cell) => {
-          cell.textContent = row.file.slice(row.file.lastIndexOf("/") + 1);
-          cell.title = row.file;
-        },
-      },
-      {
-        id: "lines",
-        label: "Lines",
-        width: "5rem",
-        sort: "line",
-        render: (row, cell) => {
-          cell.textContent =
-            row.line_end > row.line_start ? `${row.line_start}-${row.line_end}` : `${row.line_start}`;
-        },
-      },
-      {
-        id: "state",
-        label: "State",
-        width: "6.5rem",
-        field: "state",
-        hideGrouped: true,
-        sort: "state",
-        render: (row, cell) => {
-          const state = STATES[row.state];
-          const badge = element("span", `badge ${state?.badge ?? "bg-light"}`, capitalize(row.state));
-          badge.title = state?.title ?? "";
-          cell.append(badge);
-        },
-      },
-      {
-        id: "actions",
-        label: "Actions",
-        width: "6rem",
-        render: (_row, cell) => {
-          cell.className = "table-action";
-          const button = element("button", "btn btn-sm bg-lightblue results-details", "Details");
-          button.type = "button";
-          button.dataset.toggle = "modal";
-          button.dataset.target = "#modal-occurence-details";
-          cell.append(button);
-        },
-      },
-      {
-        id: "status",
-        label: "Status",
-        width: "12rem",
-        field: "status",
-        sort: "status",
-        render: (row, cell) => {
-          cell.className = "table-status";
-          const select = element("select", "form-control form-control-sm results-status");
-          select.setAttribute("aria-label", "Status");
-          for (const status of statuses) {
-            const option = element("option", "", status.name);
-            option.value = String(status.id);
-            select.append(option);
-          }
-          select.value = String(row.status);
-          const agent = element("span", "fas fa-robot text-muted ml-1 results-agent");
-          agent.title = "Status set by an agent";
-          agent.hidden = !row.agent_triaged;
-          cell.append(select, agent);
-        },
-      },
-    ];
   }
 
   private head(): HTMLTableSectionElement {
@@ -721,7 +486,7 @@ export class ResultsTable {
       if (index > 0) {
         label.append(" › ");
       }
-      label.append(this.valueNode(name, values[name] ?? null, true));
+      label.append(valueNode(name, values[name] ?? null, this.options.statuses, true));
     });
     const count = element("span", "badge bg-light ml-2 results-group-count");
     cell.append(checkbox, caret, label, count);
@@ -732,18 +497,6 @@ export class ResultsTable {
     group.checkbox = checkbox;
     this.headerGroups.set(header, group);
     return group;
-  }
-
-  /** Display of a field's value (group headers, cells). */
-  private valueNode(name: string, value: Value, header = false): Node {
-    const text = valueLabel(name, value, this.options.statuses);
-    if (value === null) {
-      return element("span", "text-muted", text);
-    }
-    if (name === "severity") {
-      return severityBadge(String(value), !header);
-    }
-    return name === "vulnerability" ? element("span", "text-smallcaps", text) : document.createTextNode(text);
   }
 
   /** Key of a group: its values of the grouped fields, in their order (the
@@ -801,7 +554,7 @@ export class ResultsTable {
       });
     } catch (error) {
       if (generation === this.generation) {
-        this.fail("Results not loaded", error);
+        showError("Results not loaded", error);
         if (group.header === null && group.total === null) {
           this.showMessage("Results not loaded.");
         }
@@ -860,21 +613,24 @@ export class ResultsTable {
         sort: this.query.sort,
       });
     } catch (error) {
-      this.fail("Results not loaded", error);
+      showError("Results not loaded", error);
       return;
     }
     if (generation !== this.generation) {
       return;
     }
     const rows = new Map<Group, Row[]>();
+    for (const leaf of unloaded.values()) {
+      rows.set(leaf, []);
+    }
     for (const row of page.rows) {
       const leaf = unloaded.get(this.key(row as unknown as Record<string, Value>));
       if (leaf !== undefined) {
-        rows.set(leaf, [...(rows.get(leaf) ?? []), row]);
+        rows.get(leaf)!.push(row);
       }
     }
     for (const [leaf, leafRows] of rows) {
-      if (leaf.total === null) {
+      if (leafRows.length > 0 && leaf.total === null) {
         this.appendRows(leaf, leafRows, leaf.count);
       }
     }
@@ -947,7 +703,7 @@ export class ResultsTable {
         total = counts.reduce((sum, group) => sum + group.count, 0);
       }
     } catch (error) {
-      this.fail("Group counts not updated", error);
+      showError("Group counts not updated", error);
       return;
     }
     if (generation !== this.generation) {
@@ -1043,7 +799,7 @@ export class ResultsTable {
       await this.setStatus([loaded.row.id], Number(select.value));
     } catch (error) {
       select.value = String(loaded.row.status);
-      this.fail("Status not saved", error);
+      showError("Status not saved", error);
     }
   }
 
@@ -1155,10 +911,5 @@ export class ResultsTable {
       body,
       write ? this.options.csrfToken : null,
     );
-  }
-
-  private fail(what: string, error: unknown): void {
-    console.error(what, error);
-    showToast("error", `${what}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

@@ -6,9 +6,10 @@
  */
 
 import $ from "jquery";
-import { showToast } from "../common";
-import { byId } from "./dom";
-import { element, type ResultsQuery } from "./results_table";
+import { showError } from "../common";
+import { byId, element } from "./dom";
+import type { ResultsQuery } from "./results_table";
+import { savedValue, saveValue } from "./storage";
 
 interface SavedFilter {
   name: string;
@@ -25,14 +26,10 @@ export interface SavedFiltersOptions {
 }
 
 function storedFilters(): SavedFilter[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-    return Array.isArray(saved)
-      ? saved.filter((item) => typeof item?.name === "string" && Array.isArray(item.query?.groupBy))
-      : [];
-  } catch {
-    return []; // invalid saved value
-  }
+  const saved = savedValue(STORAGE_KEY);
+  return Array.isArray(saved)
+    ? saved.filter((item) => typeof item?.name === "string" && Array.isArray(item.query?.groupBy))
+    : [];
 }
 
 export class SavedFilters {
@@ -73,9 +70,9 @@ export class SavedFilters {
 
   private store(saved: SavedFilter[], selected: string | null): boolean {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      saveValue(STORAGE_KEY, saved);
     } catch (error) {
-      showToast("error", `Filters not saved: ${error instanceof Error ? error.message : String(error)}`);
+      showError("Filters not saved", error);
       return false;
     }
     this.selected = selected;

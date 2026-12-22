@@ -67,7 +67,7 @@ def set_status_bulk(
     """Set the triage status of several findings as one batch
 
     Returns:
-        The batch id, and the modified findings.
+        The batch id, and the recorded events (none for findings already in this status).
     """
     batch_id = uuid4().hex
     events = [

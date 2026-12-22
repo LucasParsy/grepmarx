@@ -378,12 +378,16 @@ def _results_endpoint(handler):
             # Valid for Python but not for PostgreSQL, whose regex syntax differs
             db.session.rollback()
             return jsonify({"error": str(error.orig).strip()}), 400
+        except OverflowError:
+            # An id or offset over 64 bits (SQLite)
+            db.session.rollback()
+            return jsonify({"error": "number out of range"}), 400
 
     return wrapper
 
 
 def _text(body: dict, key: str, max_length: int, *, required: bool) -> str | None:
-    """extract a string member of a JSON body, check and strip it."""
+    """A string member of a JSON body, checked (type, length, not blank if ``required``)."""
     value = body.get(key)
     if value is None and not required:
         return None
@@ -433,7 +437,7 @@ def results_status(analysis_id):
     Body: {ids: [detection ids], status, reason?}. Returns {batch_id, changed}."""
     analysis, body = _results_request(analysis_id, write=True)
     status = body.get("status")
-    if status not in STATUS_NAMES or isinstance(status, bool):
+    if type(status) is not int or status not in STATUS_NAMES:  # bool is an int subclass
         raise BadRequest(f"status is one of {sorted(STATUS_NAMES)}")
     reason = _text(body, "reason", FINDING_MAX_REASON_LENGTH, required=False)
     findings = findings_query.detection_findings(analysis.id, body.get("ids"))
@@ -679,7 +683,6 @@ def analysis_dependencies_export_md(analysis_id):
         output.headers["Content-Disposition"] = f"attachment; filename={filename}"
         output.headers["Content-type"] = "text/markdown"
         return output
-    print("Faild to load the MD")
     return render_template(
         "dependencies.html",
         form=form,
@@ -719,7 +722,6 @@ def analysis_inspector_excerpt(tag_id):
     # Check if the user has access to the project
     if not has_access(current_user, inspectortag.match.appinspector.analysis.project):
         return render_template("403.html"), 403
-    print(inspectortag.excerpt)
     return render_template("app_inspector_excerpt.html", inspectortag=inspectortag)
 
 

@@ -51,6 +51,12 @@ export function showToast(category: "success" | "warning" | "error", text: strin
   });
 }
 
+/** Show (and log) an error as a toast: what failed, and why. */
+export function showError(what: string, error: unknown): void {
+  console.error(what, error);
+  showToast("error", `${what}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
 // ------------ New project form
 
 /** Upload the new project form (with its progress bar), then go to the scan form. */

@@ -271,6 +271,8 @@ def group_counts(
     Returns:
         ``[{"values": {field: value}, "count": rows}]``, sorted by field.
     """
+    if not all(isinstance(name, str) for name in by):
+        raise QueryError("group fields are names")
     if not by or len(by) > MAX_GROUP_FIELDS or len(set(by)) != len(by):
         raise QueryError(f"group by 1 to {MAX_GROUP_FIELDS} distinct fields")
     fields = [_field(name, groupable=True) for name in by]

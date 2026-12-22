@@ -340,6 +340,8 @@ def test_results_groups_and_rows(app, client, analysis_id) -> None:
         ("rows", {"filters": {"file": {"regex": "("}}}),
         ("rows", {"limit": "10"}),
         ("rows", {"sort": {"field": "nope"}}),
+        ("rows", {"offset": 2**70}),
+        ("groups", {"by": [["severity"]]}),
         ("rows", ["not", "an", "object"]),
     ]:
         response = client.post(f"{url}/{endpoint}", json=body)
@@ -381,6 +383,8 @@ def test_results_bulk_status_and_comment(client, analysis_id, db_context) -> Non
         ("status", {"ids": [other], "status": 1}),  # a detection of another analysis
         ("status", {"ids": [ids["a.js"]], "status": 7}),
         ("status", {"ids": [ids["a.js"]], "status": True}),
+        ("status", {"ids": [ids["a.js"]], "status": [1]}),
+        ("status", {"ids": [2**70], "status": 1}),
         ("status", {"ids": [], "status": 1}),
         ("status", {"ids": ["1"], "status": 1}),
         ("comment", {"ids": [ids["a.js"]], "text": "  "}),
