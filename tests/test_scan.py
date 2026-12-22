@@ -495,10 +495,13 @@ def test_triage_carries_over_to_the_next_version(
     project_id = create_project("carry-over")
     ((finding_id, _, _),) = scan()
     with db_context():
-        detection_id = db.session.get(Finding, finding_id).detections[0].id
-    client.post(
-        f"/analysis/occurences_table/{detection_id}/save_status", data={"status": CONFIRMED["id"]}
+        detection = db.session.get(Finding, finding_id).detections[0]
+        detection_id, analysis_id = detection.id, detection.vulnerability.analysis_id
+    response = client.post(
+        f"/analysis/{analysis_id}/results/status",
+        json={"ids": [detection_id], "status": CONFIRMED["id"]},
     )
+    assert response.status_code == 200
     # Version 2: the eval() moves down, another eval() appears in a new file
     files = dict(SAMPLE_PROJECT_FILES)
     files["src/app.py"] = b"import sys\n\n\n" + files["src/app.py"]

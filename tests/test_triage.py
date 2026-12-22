@@ -93,26 +93,27 @@ def _events(db_context, finding_id: int) -> list[tuple]:
         ]
 
 
-def test_save_status(client, vulnerability, db_context) -> None:
+def test_status_change_history(client, scanned_project, vulnerability, db_context) -> None:
     """The status is the finding's; each change is recorded with its author and reason."""
     from app import db
     from app.analysis.models import Finding
     from app.constants import CONFIRMED, TO_REVIEW
 
     detection = vulnerability["detections"][0]
-    url = f"/analysis/occurences_table/{detection['id']}/save_status"
+    url = f"/analysis/{scanned_project['analysis_id']}/results/status"
+    ids = [detection["id"]]
     before = len(_events(db_context, detection["finding_id"]))
-    response = client.post(url, data={"status": CONFIRMED["id"], "reason": "reachable"})
+    response = client.post(url, json={"ids": ids, "status": CONFIRMED["id"], "reason": "reachable"})
     assert response.status_code == 200 and response.is_json
     with db_context():
         assert db.session.get(Finding, detection["finding_id"]).status == CONFIRMED["id"]
     events = _events(db_context, detection["finding_id"])
     assert events[before:] == [(TO_REVIEW["id"], CONFIRMED["id"], ADMIN_USERNAME, "reachable")]
     # Unknown statuses are refused; a GET changes nothing
-    for status in ("7", "x", ""):
-        assert client.post(url, data={"status": status}).status_code == 400
-    assert client.get(f"{url}?status={TO_REVIEW['id']}").status_code == 405
-    client.post(url, data={"status": TO_REVIEW["id"]})
+    for status in (7, "1", None):
+        assert client.post(url, json={"ids": ids, "status": status}).status_code == 400
+    assert client.get(url).status_code == 405
+    client.post(url, json={"ids": ids, "status": TO_REVIEW["id"]})
     assert len(_events(db_context, detection["finding_id"])) == before + 2
 
 
@@ -136,7 +137,9 @@ def test_details_show_history_and_comments(client, vulnerability, db_context) ->
     assert "is-invalid" in response.get_data(as_text=True)
 
 
-def test_triage_needs_csrf_token(app, client, vulnerability, db_context, monkeypatch) -> None:
+def test_triage_needs_csrf_token(
+    app, client, scanned_project, vulnerability, db_context, monkeypatch
+) -> None:
     """With CSRF protection on (off elsewhere in the suite), status changes and comments are
     refused without the token the workbench page renders, and accepted with it."""
     from app.analysis.models import FindingComment
@@ -144,19 +147,17 @@ def test_triage_needs_csrf_token(app, client, vulnerability, db_context, monkeyp
 
     detection = vulnerability["detections"][0]
     monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
-    status_url = f"/analysis/occurences_table/{detection['id']}/save_status"
+    analysis_id = scanned_project["analysis_id"]
+    status_url = f"/analysis/{analysis_id}/results/status"
+    status = {"ids": [detection["id"]], "status": TO_REVIEW["id"]}
     comment_url = f"/analysis/occurence_details/{detection['id']}/comment"
-    assert client.post(status_url, data={"status": TO_REVIEW["id"]}).status_code == 400
+    assert client.post(status_url, json=status).status_code == 400
     assert client.post(comment_url, data={"text": "forged"}).status_code == 400
     with db_context():
         assert FindingComment.query.filter_by(text="forged").count() == 0
-    with db_context():
-        from app import db
-        from app.analysis.models import Vulnerability
-
-        analysis_id = db.session.get(Vulnerability, vulnerability["id"]).analysis_id
     page = client.get(f"/analysis/workbench/{analysis_id}").get_data(as_text=True)
     token = re.search(r'id="csrf_token" name="csrf_token" type="hidden" value="([^"]+)"', page)
-    data = {"csrf_token": token.group(1)}
-    assert client.post(status_url, data={**data, "status": TO_REVIEW["id"]}).status_code == 200
-    assert client.post(comment_url, data={**data, "text": "real"}).status_code == 200
+    headers = {"X-CSRFToken": token.group(1)}
+    assert client.post(status_url, json=status, headers=headers).status_code == 200
+    data = {"csrf_token": token.group(1), "text": "real"}
+    assert client.post(comment_url, data=data).status_code == 200

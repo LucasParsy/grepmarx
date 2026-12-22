@@ -20,7 +20,10 @@ Filters are JSON-friendly: ``{field: {operator: value}}``, every condition combi
 Operators: ``in`` (a list of values) on every field; on text fields also ``contains`` /
 ``not_contains`` (case-insensitive) and ``regex`` / ``not_regex`` (case-sensitive; ``(?i)``
 at the start makes it insensitive on both SQLite and PostgreSQL). A missing value (no
-snippet) matches the negative operators.
+snippet) matches the negative operators. The rule ids of ``vulnerability`` are shown with
+spaces for ``-`` and ``_``: its (not_)contains operators take the three as equivalent.
+
+``{"any": {"contains": text}}`` is the global search: rows with the text in any text field.
 
 A group is the values of some groupable fields, as ``group_counts()`` returns them
 (``{"vulnerability": "eval", "severity": "low"}``): ``rows()`` and ``select_findings()``
@@ -34,7 +37,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, case, func, not_, or_, select
+from sqlalchemy import ColumnElement, Select, String, case, func, not_, or_, select
 from sqlalchemy.orm import contains_eager
 
 from app import db
@@ -56,6 +59,7 @@ TEXT = "text"
 ENUM = "enum"
 TEXT_OPERATORS = ("in", "contains", "not_contains", "regex", "not_regex")
 ENUM_OPERATORS = ("in",)
+SEARCH = "any"  # pseudo field of the filters: every text field
 MAX_GROUP_FIELDS = 3  # main group + 2 subgroup fields, as in the workbench
 MAX_PAGE_SIZE = 5000  # the workbench loads large pages (thousands of rows)
 
@@ -110,6 +114,20 @@ FIELDS: dict[str, Field] = {
 }
 
 
+# Folder of a file path, with its final "/" (the path without its trailing non-"/" characters),
+# and file name (the rest)
+_FOLDER = func.rtrim(Finding.file_path, func.replace(Finding.file_path, "/", ""))
+_FILE_NAME = func.substr(Finding.file_path, func.length(_FOLDER) + 1)
+
+# Sort keys of the rows: the fields, and the parts of a location
+SORTS: dict[str, ColumnElement] = {
+    **{name: field.order() for name, field in FIELDS.items()},
+    "folder": _FOLDER,
+    "file_name": _FILE_NAME,
+    "line": Detection.line_start,
+}
+
+
 def fields_info() -> list[dict[str, Any]]:
     """The fields as JSON-friendly descriptions (name, label, kind, groupable, enum values in
     display order), for the clients building filters and groups."""
@@ -143,6 +161,25 @@ def _check_value(name: str, field: Field, value: Any) -> None:
         raise QueryError(f"{name!r} values are strings")
 
 
+def _contains(name: str, value: str) -> ColumnElement[bool]:
+    """Case-insensitive search of a string in a text field."""
+    column = FIELDS[name].column
+    if name == "vulnerability":
+        column = func.replace(func.replace(column, "-", " "), "_", " ", type_=String)
+        value = value.replace("-", " ").replace("_", " ")
+    return column.icontains(value, autoescape=True)
+
+
+def _search_condition(operators: Any) -> ColumnElement[bool]:
+    """SQL condition of the global search: the text is in one of the text fields."""
+    if not isinstance(operators, dict) or list(operators) != ["contains"]:
+        raise QueryError(f"{SEARCH!r} takes the 'contains' operator only")
+    value = operators["contains"]
+    if not isinstance(value, str) or not value:
+        raise QueryError(f"{SEARCH!r} 'contains' takes a non-empty string")
+    return or_(*(_contains(name, value) for name, field in FIELDS.items() if field.kind == TEXT))
+
+
 def _condition(name: str, field: Field, operator: str, value: Any) -> ColumnElement[bool]:
     """SQL condition of one filter operator on a field."""
     operators = TEXT_OPERATORS if field.kind == TEXT else ENUM_OPERATORS
@@ -164,7 +201,7 @@ def _condition(name: str, field: Field, operator: str, value: Any) -> ColumnElem
             raise QueryError(f"invalid regex for {name!r}: {error}") from None
         matched = column.regexp_match(value)
     else:
-        matched = column.icontains(value, autoescape=True)
+        matched = _contains(name, value)
     if operator.startswith("not_"):
         return or_(column.is_(None), not_(matched))
     return matched
@@ -178,6 +215,9 @@ def filter_conditions(filters: dict | None) -> list[ColumnElement[bool]]:
         raise QueryError("filters are a {field: {operator: value}} object")
     conditions = []
     for name, operators in filters.items():
+        if name == SEARCH:
+            conditions.append(_search_condition(operators))
+            continue
         field = _field(name)
         if not isinstance(operators, dict) or not operators:
             raise QueryError(f"filter of {name!r} is an {{operator: value}} object")
@@ -243,14 +283,34 @@ def group_counts(
     ]
 
 
+def _sort_key(sort: dict | None) -> list[ColumnElement]:
+    """ORDER BY of a sort parameter: ``{"field": key of SORTS, "descending": bool}``."""
+    if sort is None:
+        return []
+    if not isinstance(sort, dict) or not isinstance(sort.get("field"), str):
+        raise QueryError("sort is a {field, descending} object")
+    if sort["field"] not in SORTS:
+        raise QueryError(f"can't sort by {sort['field']!r}")
+    descending = sort.get("descending", False)
+    if not isinstance(descending, bool):
+        raise QueryError("descending is a boolean")
+    key = SORTS[sort["field"]]
+    # Missing values last, whatever the direction and the database
+    return [(key.desc() if descending else key.asc()).nulls_last()]
+
+
 def rows(
     analysis_id: int,
     filters: dict | None = None,
     within: dict | None = None,
     offset: int = 0,
     limit: int = 50,
+    sort: dict | None = None,
 ) -> tuple[int, list[Detection]]:
-    """paged filtered rows (of a group, if given), filtered by severity. For UI subgroup.
+    """paged filtered rows (of a group, if given). For UI subgroup.
+
+    Sorted by ``sort`` (``{"field": key of SORTS, "descending": bool}``) if given, then most
+    severe first, rule, file, line.
 
     Returns:
         The number of rows matching, and the page's detections.
@@ -265,6 +325,7 @@ def rows(
         contains_eager(Detection.vulnerability), contains_eager(Detection.finding)
     )
     statement = statement.order_by(
+        *_sort_key(sort),
         FIELDS["severity"].order(),
         Vulnerability.title,
         Finding.file_path,

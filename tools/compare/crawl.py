@@ -44,9 +44,7 @@ JS_LINKS = {
 }
 JS_CALL = re.compile(r"\b(" + "|".join(JS_LINKS) + r")\((?:[^(),]*,\s*)?['\"]?(\d+)['\"]?\s*\)")
 # GET routes with side effects
-DENY = re.compile(
-    r"/(remove|stop|pull|approve|sync|logout|switch-theme|delete)(/|$|\?)|save_status"
-)
+DENY = re.compile(r"/(remove|stop|pull|approve|sync|logout|switch-theme|delete)(/|$|\?)")
 
 from run import app
 

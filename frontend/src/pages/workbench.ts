@@ -1,8 +1,8 @@
 /**
  * Copyright (c) 2021 - present Orange Cyberdefense
  *
- * Workbench page (analysis_workbench.html): split panes, results table (grouping, selection,
- * bulk triage), code view with the matched code highlighted, triage (status changes and
+ * Workbench page (analysis_workbench.html): split panes, results table (grouping, filters,
+ * search, columns, selection, bulk triage), code view with the matched code highlighted, triage (status changes and
  * comments).
  */
 
@@ -14,6 +14,7 @@ import Mark from "mark.js";
 import Split from "split.js";
 import { byId, fetchHtml, jsonData } from "../lib/dom";
 import { expose } from "../lib/expose";
+import { ResultsFilters } from "../lib/results_filters";
 import { type FieldInfo, ResultsTable, type Status } from "../lib/results_table";
 
 interface WorkbenchData {
@@ -222,6 +223,20 @@ function csrfToken(): string | null {
   return input ? input.value : null;
 }
 
+const COLUMN_WIDTHS_KEY = "grepmarx.workbench.columnWidths";
+
+/** Column widths saved in the browser: `{column id: pixels}`. */
+function savedWidths(): Record<string, number> {
+  try {
+    const saved = Object.entries(JSON.parse(localStorage.getItem(COLUMN_WIDTHS_KEY) ?? "{}") ?? {});
+    return Object.fromEntries(saved.filter((entry): entry is [string, number] => typeof entry[1] === "number"));
+  } catch {
+    return {}; // invalid saved value
+  }
+}
+
+const columnWidths = savedWidths();
+
 const table = new ResultsTable({
   analysisId: data.analysis_id,
   fields: data.fields,
@@ -233,7 +248,18 @@ const table = new ResultsTable({
   message: byId("results-message"),
   onOpen: (row) => void ajaxOccurenceCode(row.id),
   onDetails: (row) => void ajaxOccurenceDetails(row.id),
+  onFilter: (field, button) => filters.open(field, button),
+  columnWidths,
+  onResize: () => localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths)),
   onChange: showSelection,
+});
+
+const filters = new ResultsFilters({
+  fields: data.fields,
+  statuses: data.statuses,
+  popover: byId<HTMLFormElement>("results-filter"),
+  chips: byId("results-chips"),
+  onChange: (active) => void table.load({ filters: active }),
 });
 
 /** Status form of the details modal: save, then reload the modal (history). The form's
@@ -303,7 +329,7 @@ byId("bulk-comment-form").addEventListener("submit", async (event) => {
   }
 });
 
-byId("results-refresh").addEventListener("click", () => void table.reload());
+byId("results-refresh").addEventListener("click", () => void table.load());
 
 // ------------ Grouping
 
@@ -311,22 +337,19 @@ const GROUP_BY_KEY = "grepmarx.workbench.groupBy";
 const DEFAULT_GROUP_BY = ["severity", "vulnerability"];
 const groupable = data.fields.filter((field) => field.groupable);
 
-/** Grouping saved in the browser (dropping unknown fields), or the default one. */
-function savedGroupBy(): string[] {
+/** List of names saved in the browser, without the unknown ones (null: nothing saved). */
+function savedNames(key: string, known: string[]): string[] | null {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(GROUP_BY_KEY) ?? "null");
-    if (Array.isArray(saved)) {
-      return saved
-        .filter((name) => groupable.some((field) => field.name === name))
-        .slice(0, data.max_group_fields);
-    }
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    return Array.isArray(saved) ? saved.filter((name) => known.includes(name)) : null;
   } catch {
-    // invalid saved value: default grouping
+    return null; // invalid saved value
   }
-  return DEFAULT_GROUP_BY;
 }
 
-let groupBy = savedGroupBy();
+let groupBy =
+  savedNames(GROUP_BY_KEY, groupable.map((field) => field.name))?.slice(0, data.max_group_fields) ??
+  DEFAULT_GROUP_BY;
 
 /** Group picker menu: one item per groupable field, then "No grouping". */
 function buildGroupPicker(): void {
@@ -384,8 +407,59 @@ byId("group-picker-menu").addEventListener("click", (event) => {
   }
   localStorage.setItem(GROUP_BY_KEY, JSON.stringify(groupBy));
   showGroupPicker();
-  void table.load(groupBy);
+  void table.load({ groupBy });
 });
+
+// ------------ Filters, search
+
+for (const field of data.fields) {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "dropdown-item";
+  item.textContent = field.label;
+  item.addEventListener("click", () => filters.open(field.name, byId("filter-picker")));
+  byId("filter-picker-menu").append(item);
+}
+
+const SEARCH_DELAY_MS = 300;
+let searchTimer: number | undefined;
+
+/** Search while typing: the text in any of the text fields. */
+byId("results-search").addEventListener("input", (event) => {
+  const text = (event.target as HTMLInputElement).value.trim();
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(
+    () => filters.set("any", text === "" ? null : { contains: text }),
+    SEARCH_DELAY_MS,
+  );
+});
+
+// ------------ Shown columns
+
+const HIDDEN_COLUMNS_KEY = "grepmarx.workbench.hiddenColumns";
+const columns = table.hideableColumns();
+let hiddenColumns = savedNames(HIDDEN_COLUMNS_KEY, columns.map((column) => column.id)) ?? [];
+
+for (const column of columns) {
+  const label = document.createElement("label");
+  label.className = "dropdown-item font-weight-normal mb-0";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.className = "mr-2";
+  checkbox.checked = !hiddenColumns.includes(column.id);
+  checkbox.addEventListener("change", () => {
+    hiddenColumns = hiddenColumns.filter((id) => id !== column.id);
+    if (!checkbox.checked) {
+      hiddenColumns.push(column.id);
+    }
+    localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify(hiddenColumns));
+    table.setHiddenColumns(hiddenColumns);
+  });
+  label.append(checkbox, column.label);
+  byId("column-picker-menu").append(label);
+}
+// The menu stays open while columns are picked
+byId("column-picker-menu").addEventListener("click", (event) => event.stopPropagation());
 
 expose({
   highLightCode,
@@ -398,4 +472,5 @@ expose({
 
 buildGroupPicker();
 showGroupPicker();
-void table.load(groupBy);
+table.setHiddenColumns(hiddenColumns);
+void table.load({ groupBy });

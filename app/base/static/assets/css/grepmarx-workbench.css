@@ -130,6 +130,87 @@ mark, .mark {
     width: 16rem;
 }
 
+#results-search {
+    width: 14rem;
+}
+
+/* Active filters */
+.results-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.results-chip .btn:first-child {
+    max-width: 20rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Popover editing a filter, placed by the page script */
+.results-filter {
+    position: fixed;
+    z-index: 1050;
+    width: 17rem;
+    margin: 0;
+    padding: 0.75rem;
+}
+
+.results-filter[hidden] {
+    display: none;
+}
+
+/* Sort and filter buttons of the column headers */
+.results-head-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-weight: inherit;
+}
+
+.results-filter-button {
+    margin-left: 0.4rem;
+    font-size: 0.7rem;
+    opacity: 0.4;
+}
+
+.results-filter-button:hover,
+.results-filter-button:focus,
+.results-filter-button.active {
+    opacity: 1;
+}
+
+.results-filter-button.active {
+    color: var(--orange);
+}
+
+/* Border of a column header, dragged to resize the column */
+.results-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0.5rem;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.results-resize-left {
+    left: 0;
+    border-left: 1px solid rgba(128, 128, 128, 0.4);
+}
+
+.results-resize-right {
+    right: 0;
+    border-right: 1px solid rgba(128, 128, 128, 0.4);
+}
+
+.results-resize:hover,
+.results-resize:active {
+    border-color: var(--orange);
+}
+
 .results-scroll {
     flex: 1 1 auto;
     min-height: 0;

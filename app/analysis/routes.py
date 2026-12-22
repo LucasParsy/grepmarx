@@ -23,6 +23,7 @@ from flask_login import current_user, login_required
 from flask_wtf.csrf import validate_csrf
 from pygments.lexers import guess_lexer_for_filename
 from pygments.util import ClassNotFound
+from sqlalchemy.exc import DataError
 from wtforms import SelectChoice, ValidationError
 
 from app import db
@@ -41,7 +42,7 @@ from app.analysis.models import (
     Match,
     VulnerableDependency,
 )
-from app.analysis.triage import add_comment, set_status, set_status_bulk
+from app.analysis.triage import add_comment, set_status_bulk
 from app.analysis.util import (
     async_scan,
     create_different_dep_dict,
@@ -330,24 +331,6 @@ def add_occurence_comment(detection_id):
     return render_occurence_details(detection)
 
 
-@blueprint.route("/analysis/occurences_table/<detection_id>/save_status", methods=["POST"])
-@login_required
-def save_status(detection_id):
-    """Set the triage status of a detection's finding, with an optional reason"""
-    detection = Detection.query.filter_by(id=detection_id).first_or_404()
-    # Check if the user has access to the project
-    if not has_access(current_user, detection.vulnerability.analysis.project):
-        return render_template("403.html"), 403
-    form = TriageStatusForm()
-    if not form.validate_on_submit():
-        return jsonify({"error": "Invalid status", "details": form.errors}), 400
-    set_status(detection.finding, form.status.data, current_user, reason=form.reason.data)
-    db.session.commit()
-    message = f"Occurence {detection_id} status updated successfully."
-    flash(message, "success")
-    return jsonify({"message": message}), 200
-
-
 #
 # Workbench results: JSON endpoints of the grouped table (app.analysis.findings_query)
 #
@@ -391,6 +374,10 @@ def _results_endpoint(handler):
             return jsonify({"error": "Forbidden"}), 403
         except (BadRequest, findings_query.QueryError) as error:
             return jsonify({"error": str(error)}), 400
+        except DataError as error:
+            # Valid for Python but not for PostgreSQL, whose regex syntax differs
+            db.session.rollback()
+            return jsonify({"error": str(error.orig).strip()}), 400
 
     return wrapper
 
@@ -425,14 +412,15 @@ def results_groups(analysis_id):
 @login_required
 @_results_endpoint
 def results_rows(analysis_id):
-    """One page of the filtered rows. Body: {filters?, within?, offset?, limit?}.
+    """One page of the filtered rows. Body: {filters?, within?, offset?, limit?,
+    sort?: {field, descending?}}.
     Returns {total, rows: [row]} (row: findings_query.row_dict())."""
     analysis, body = _results_request(analysis_id)
     offset, limit = body.get("offset", 0), body.get("limit", 50)
     if not all(isinstance(n, int) and not isinstance(n, bool) for n in (offset, limit)):
         raise BadRequest("offset and limit are integers")
     total, detections = findings_query.rows(
-        analysis.id, body.get("filters"), body.get("within"), offset, limit
+        analysis.id, body.get("filters"), body.get("within"), offset, limit, body.get("sort")
     )
     return jsonify({"total": total, "rows": [findings_query.row_dict(d) for d in detections]})
 

@@ -32,10 +32,27 @@
                     </button>
                     <div id="group-picker-menu" class="dropdown-menu"></div>
                 </div>
+                <div class="dropdown">
+                    <button id="filter-picker" class="btn btn-sm btn-default dropdown-toggle" type="button"
+                        data-toggle="dropdown" data-boundary="viewport" aria-haspopup="true" aria-expanded="false">
+                        <span class="fas fa-filter"></span> Filter
+                    </button>
+                    <div id="filter-picker-menu" class="dropdown-menu"></div>
+                </div>
+                <div class="dropdown">
+                    <button id="column-picker" class="btn btn-sm btn-default dropdown-toggle" type="button"
+                        data-toggle="dropdown" data-boundary="viewport" aria-haspopup="true" aria-expanded="false">
+                        <span class="fas fa-columns"></span> Columns
+                    </button>
+                    <div id="column-picker-menu" class="dropdown-menu"></div>
+                </div>
+                <input id="results-search" class="form-control form-control-sm" type="search"
+                    placeholder="Search rule, file, snippet" aria-label="Search in the rules, files and snippets">
                 <button id="results-refresh" class="btn btn-sm btn-default" type="button" title="Reload the results">
                     <span class="fas fa-sync-alt"></span>
                 </button>
                 <span id="results-total" class="text-muted text-sm"></span>
+                <div id="results-chips" class="results-chips"></div>
                 <div id="selection-actions" class="results-selection d-none">
                     <span id="selection-count" class="text-sm"></span>
                     <button id="selection-clear" class="btn btn-sm btn-link" type="button">Clear</button>
@@ -90,6 +107,8 @@
         </form>
     </div>
 </div>
+<!-- Filter of one field of the results (filled by the page script) -->
+<form id="results-filter" class="card results-filter" hidden></form>
 <!-- CSRF token sent with the triage status changes and comments -->
 <form id="triage-csrf" class="d-none">{{ triage_form.hidden_tag() }}</form>
 {% endblock content %}

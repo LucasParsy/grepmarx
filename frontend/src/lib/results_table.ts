@@ -12,6 +12,9 @@
  * Selection: row checkboxes (shift-click selects the range from the previous click); a group
  * checkbox selects the group's loaded rows, loading their first page if needed. It shows
  * whether all the group's rows are selected, including the ones not loaded yet.
+ *
+ * Column headers sort the rows inside their groups (ascending, descending, default order) and
+ * open the filter of their field (results_filters.ts).
  */
 
 import { showToast } from "../common";
@@ -49,6 +52,24 @@ export interface Row {
   agent_triaged: boolean;
 }
 
+/** Filters: `{field: {operator: value}}` (findings_query.filter_conditions()). */
+export type Filters = Record<string, Record<string, unknown>>;
+
+/** Order of the rows: a key of findings_query.SORTS. */
+export interface Sort {
+  field: string;
+  descending: boolean;
+}
+
+/** What the table shows. */
+export interface ResultsQuery {
+  /** 0 to 3 fields. */
+  groupBy: string[];
+  filters: Filters;
+  /** null: the default order (most severe first). */
+  sort: Sort | null;
+}
+
 export interface ResultsTableOptions {
   analysisId: number;
   fields: FieldInfo[];
@@ -65,6 +86,12 @@ export interface ResultsTableOptions {
   onOpen: (row: Row) => void;
   /** A row's Details button was clicked (it opens #modal-occurence-details). */
   onDetails: (row: Row) => void;
+  /** The filter button of a column header was clicked. */
+  onFilter: (field: string, button: HTMLElement) => void;
+  /** Widths chosen by the user, in pixels, by column id. */
+  columnWidths: Record<string, number>;
+  /** The user resized a column (columnWidths is up to date). */
+  onResize: () => void;
   /** The selection or the number of results changed. */
   onChange: (selected: number, total: number) => void;
 }
@@ -94,6 +121,8 @@ interface Group {
   countBadge: HTMLElement | null;
   checkbox: HTMLInputElement | null;
   rows: Row[];
+  /** Offset of the next page (see setStatus()). */
+  offset: number;
   /** Rows matching, known once the first page is loaded. */
   total: number | null;
   loading: Promise<void> | null;
@@ -102,11 +131,18 @@ interface Group {
 }
 
 interface Column {
+  id: string;
   label: string;
+  /** Header text, if shorter than the label. */
+  head?: string;
   /** Width of the column (fixed table layout); "" for the remaining width. */
   width: string;
-  /** Not shown when the results are grouped by this field. */
+  /** Field filtered from the header. */
   field?: string;
+  /** Not shown when the results are grouped by its field (shown by the group headers). */
+  hideGrouped?: boolean;
+  /** Sort key of the header. */
+  sort?: string;
   render: (row: Row, cell: HTMLTableCellElement) => void;
 }
 
@@ -124,10 +160,22 @@ const SEVERITY_BADGES: Record<string, string> = {
   info: "bg-secondary",
 };
 
+/** Smallest width of a resized column, and of the column taking the remaining width (pixels). */
+const MIN_COLUMN_WIDTH = 40;
+const MIN_FLEXIBLE_WIDTH = 100;
+
+/** Lifecycle states of the findings (app/analysis/lifecycle.py), as of the latest analysis. */
+const STATES: Record<string, { badge: string; title: string }> = {
+  new: { badge: "bg-primary", title: "First detected by the latest analysis" },
+  reopened: { badge: "bg-warning", title: "Detected again after being fixed" },
+  open: { badge: "bg-secondary", title: "Already detected by an earlier analysis" },
+  fixed: { badge: "bg-success", title: "No longer detected" },
+};
+
 /** Row classes of the triage statuses (confirmed, false positive). */
 const STATUS_CLASSES: Record<number, string> = { 1: "confirmed", 2: "false-positive" };
 
-function element<K extends keyof HTMLElementTagNameMap>(
+export function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className = "",
   text?: string,
@@ -156,9 +204,31 @@ function severityBadge(severity: string, short: boolean): HTMLElement {
   return badge;
 }
 
+/** Text of a field's value. */
+export function valueLabel(name: string, value: Value, statuses: Status[]): string {
+  if (value === null) {
+    return "(none)";
+  }
+  switch (name) {
+    case "status":
+      return statuses.find((status) => status.id === value)?.name ?? String(value);
+    case "severity":
+    case "state":
+      return capitalize(String(value));
+    case "agent_triaged":
+      return value ? "Status set by an agent" : "Status not set by an agent";
+    case "vulnerability":
+      return String(value).replace(/[-_]/g, " ");
+    default:
+      return String(value);
+  }
+}
+
 export class ResultsTable {
   private readonly options: ResultsTableOptions;
-  private groupBy: string[] = [];
+  private query: ResultsQuery = { groupBy: [], filters: {}, sort: null };
+  /** Ids of the columns the user hides. */
+  private hiddenColumns: string[] = [];
   private columns: Column[] = [];
   private groups: Group[] = [];
   private leaves: Group[] = [];
@@ -191,19 +261,62 @@ export class ResultsTable {
     options.table.addEventListener("change", (event) => void this.onStatusChange(event));
   }
 
-  get fields(): FieldInfo[] {
-    return this.options.fields;
-  }
-
   /** Ids of the selected rows. */
   selectedIds(): number[] {
     return [...this.selected];
   }
 
-  /** (Re)load the table grouped by these fields (0 to 3), with the first group open. */
-  async load(groupBy: string[]): Promise<void> {
+  /** Load the results with some changes of the query (none: reload). Groups that are open
+   * stay so if they still exist, otherwise the first one opens. */
+  async load(changes: Partial<ResultsQuery> = {}): Promise<void> {
     const generation = ++this.generation;
-    this.groupBy = groupBy;
+    const groupBy = changes.groupBy ?? this.query.groupBy;
+    const sameGroups = JSON.stringify(groupBy) === JSON.stringify(this.query.groupBy);
+    this.query = { ...this.query, ...changes };
+    let counts: GroupCount[] = [];
+    if (groupBy.length > 0) {
+      try {
+        counts = await this.fetchCounts();
+      } catch (error) {
+        if (generation === this.generation) {
+          this.clear();
+          this.showMessage("Results not loaded.");
+          this.changed();
+          this.fail("Results not loaded", error);
+        }
+        return;
+      }
+      if (generation !== this.generation) {
+        return;
+      }
+    }
+    const open = new Set(
+      sameGroups
+        ? [...this.groups, ...this.leaves].filter((group) => group.open).map((group) => this.key(group.values))
+        : [],
+    );
+    this.clear();
+    if (groupBy.length === 0) {
+      const root = this.newGroup({}, 0, true);
+      this.groups = [root];
+      this.leaves = [root];
+      this.options.table.append(root.body);
+    } else {
+      this.buildGroups(counts);
+      this.total = counts.reduce((sum, group) => sum + group.count, 0);
+      this.showMessage(this.total === 0 ? "No results." : null);
+    }
+    this.changed();
+    await this.openGroups(open);
+    // Show the code of the first row, when the page opens
+    const firstRow = this.leaves.find((leaf) => leaf.rows.length > 0)?.rows[0];
+    if (generation === this.generation && this.activeId === null && firstRow !== undefined) {
+      this.open(firstRow);
+    }
+  }
+
+  /** Empty the table (a header without rows). */
+  private clear(): void {
     this.columns = this.visibleColumns();
     this.observer.disconnect();
     this.groups = [];
@@ -211,55 +324,56 @@ export class ResultsTable {
     this.loaded.clear();
     this.selected.clear();
     this.lastClicked = null;
-    const { table, message } = this.options;
-    table.replaceChildren(this.head());
-    message.classList.add("d-none");
-    if (groupBy.length === 0) {
-      const root = this.newGroup({}, 0, true);
-      this.groups = [root];
-      this.leaves = [root];
-      table.append(root.body);
-    } else {
-      let counts: GroupCount[];
-      try {
-        counts = (await this.post<{ groups: GroupCount[] }>("groups", { by: groupBy })).groups;
-      } catch (error) {
-        this.fail("Results not loaded", error);
-        return;
-      }
-      if (generation !== this.generation) {
-        return;
-      }
-      this.buildGroups(counts);
-      this.total = counts.reduce((sum, group) => sum + group.count, 0);
-      if (this.total === 0) {
-        message.textContent = "No results.";
-        message.classList.remove("d-none");
-      }
+    this.total = 0;
+    this.options.table.replaceChildren(this.head());
+    this.showMessage(null);
+  }
+
+  /** Open the groups with these keys, or the first group; if none of them holds rows, also
+   * open the first subgroup. */
+  private async openGroups(keys: Set<string>): Promise<void> {
+    let groups = [...new Set([...this.groups, ...this.leaves])].filter((group) =>
+      keys.has(this.key(group.values)),
+    );
+    if (groups.length === 0) {
+      const first = this.groups[0];
+      groups = first === undefined ? [] : [first];
     }
-    this.changed();
-    // Open the first group (and its first subgroup), and show its first row's code
-    const first = this.groups[0];
-    if (first === undefined) {
-      return;
+    if (!groups.some((group) => group.leaf)) {
+      groups.push(...(groups[0]?.children.slice(0, 1) ?? []));
     }
-    await this.toggle(first);
-    const firstLeaf = first.leaf ? first : first.children[0];
-    if (firstLeaf !== undefined && !first.leaf) {
-      await this.toggle(firstLeaf);
+    await Promise.all(groups.map((group) => this.toggle(group)));
+  }
+
+  /** Text shown under the table's header (null: none). */
+  private showMessage(text: string | null): void {
+    this.options.message.textContent = text;
+    this.options.message.classList.toggle("d-none", text === null);
+  }
+
+  /** The columns that can be hidden. */
+  hideableColumns(): { id: string; label: string }[] {
+    return this.allColumns().filter((column) => column.label !== "");
+  }
+
+  /** Hide these columns (ids), without reloading the results. */
+  setHiddenColumns(ids: string[]): void {
+    this.hiddenColumns = ids;
+    this.columns = this.visibleColumns();
+    const { table } = this.options;
+    table.tHead?.replaceWith(this.head());
+    for (const loaded of this.loaded.values()) {
+      this.renderCells(loaded);
     }
-    const firstRow = firstLeaf?.rows[0];
-    if (generation === this.generation && this.activeId === null && firstRow !== undefined) {
-      this.open(firstRow);
+    for (const cell of table.querySelectorAll<HTMLTableCellElement>(".results-group td, .results-more td")) {
+      cell.colSpan = this.columns.length;
     }
   }
 
-  /** Reload with the same grouping. */
-  async reload(): Promise<void> {
-    await this.load(this.groupBy);
-  }
-
-  /** Set the triage status of rows' findings (one batch), and show it. */
+  /**
+   * Set the triage status of rows' findings (one batch), and show it. The rows stay where they
+   * are until the next load, even if they no longer match the filters.
+   */
   async setStatus(ids: number[], status: number, reason?: string): Promise<number> {
     const result = await this.post<{ changed: number }>("status", { ids, status, reason }, true);
     for (const id of ids) {
@@ -268,9 +382,13 @@ export class ResultsTable {
         loaded.row.status = status;
         loaded.row.agent_triaged = false;
         this.showStatus(loaded);
+        // The row may have left the rows before the next page (filter, group or sort by
+        // status): start that page one row earlier. Rows already loaded are skipped.
+        loaded.group.offset = Math.max(0, loaded.group.offset - 1);
       }
     }
-    if (this.groupBy.includes("status") || this.groupBy.includes("agent_triaged")) {
+    const { groupBy, filters } = this.query;
+    if ([...groupBy, ...Object.keys(filters)].some((name) => ["status", "agent_triaged"].includes(name))) {
       await this.refreshCounts();
     }
     return result.changed;
@@ -292,9 +410,28 @@ export class ResultsTable {
   // ------------ Building
 
   private visibleColumns(): Column[] {
+    const columns = this.allColumns().filter(
+      (column) =>
+        !this.hiddenColumns.includes(column.id) &&
+        !(column.hideGrouped && this.query.groupBy.includes(column.field ?? "")),
+    );
+    // One column takes the remaining width: the snippet, or the first one with a relative width
+    const flexible =
+      columns.find((column) => column.width === "") ?? columns.find((column) => column.width.endsWith("%"));
+    return columns.map((column) => {
+      const chosen = this.options.columnWidths[column.id];
+      if (column === flexible) {
+        return { ...column, width: "" };
+      }
+      return chosen === undefined ? column : { ...column, width: `${chosen}px` };
+    });
+  }
+
+  private allColumns(): Column[] {
     const statuses = this.options.statuses;
-    const columns: Column[] = [
+    return [
       {
+        id: "select",
         label: "",
         width: "2rem",
         render: (row, cell) => {
@@ -307,62 +444,88 @@ export class ResultsTable {
         },
       },
       {
-        label: "",
-        width: "2.5rem",
+        id: "severity",
+        label: "Severity",
+        head: "Sev.",
+        width: "5rem",
         field: "severity",
+        hideGrouped: true,
+        sort: "severity",
         render: (row, cell) => cell.append(severityBadge(row.severity, true)),
       },
       {
+        id: "vulnerability",
         label: "Vulnerability",
-        width: "18%",
+        width: "16%",
         field: "vulnerability",
+        hideGrouped: true,
+        sort: "vulnerability",
         render: (row, cell) => {
           cell.append(this.valueNode("vulnerability", row.vulnerability));
           cell.title = row.vulnerability;
         },
       },
       {
+        id: "snippet",
         label: "Snippet",
         width: "", // the remaining width
+        field: "snippet",
+        sort: "snippet",
         render: (row, cell) => {
-          if (row.state === "new" || row.state === "reopened") {
-            const badge = element("span", "badge bg-primary float-right ml-1", capitalize(row.state));
-            badge.classList.add(`finding-${row.state}`);
-            badge.title =
-              row.state === "new" ? "First detected by this analysis" : "Detected again after a fix";
-            cell.append(badge);
-          }
           cell.append(element("span", "text-monospace text-sm occurence-snippet", row.snippet ?? ""));
           cell.title = row.snippet ?? "";
         },
       },
       {
+        id: "folder",
         label: "Folder",
-        width: "18%",
+        width: "14%",
         field: "file",
+        hideGrouped: true,
+        sort: "folder",
         render: (row, cell) => {
           cell.textContent = row.file.slice(0, row.file.lastIndexOf("/") + 1);
           cell.title = cell.textContent;
         },
       },
       {
+        id: "file",
         label: "File",
         width: "12%",
         field: "file",
+        hideGrouped: true,
+        sort: "file_name",
         render: (row, cell) => {
           cell.textContent = row.file.slice(row.file.lastIndexOf("/") + 1);
           cell.title = row.file;
         },
       },
       {
+        id: "lines",
         label: "Lines",
         width: "5rem",
+        sort: "line",
         render: (row, cell) => {
           cell.textContent =
             row.line_end > row.line_start ? `${row.line_start}-${row.line_end}` : `${row.line_start}`;
         },
       },
       {
+        id: "state",
+        label: "State",
+        width: "6.5rem",
+        field: "state",
+        hideGrouped: true,
+        sort: "state",
+        render: (row, cell) => {
+          const state = STATES[row.state];
+          const badge = element("span", `badge ${state?.badge ?? "bg-light"}`, capitalize(row.state));
+          badge.title = state?.title ?? "";
+          cell.append(badge);
+        },
+      },
+      {
+        id: "actions",
         label: "Actions",
         width: "6rem",
         render: (_row, cell) => {
@@ -375,8 +538,11 @@ export class ResultsTable {
         },
       },
       {
+        id: "status",
         label: "Status",
         width: "12rem",
+        field: "status",
+        sort: "status",
         render: (row, cell) => {
           cell.className = "table-status";
           const select = element("select", "form-control form-control-sm results-status");
@@ -394,25 +560,98 @@ export class ResultsTable {
         },
       },
     ];
-    return columns.filter((column) => column.field === undefined || !this.groupBy.includes(column.field));
   }
 
   private head(): HTMLTableSectionElement {
     const head = element("thead", "thead-light");
     const tr = element("tr");
-    for (const column of this.columns) {
-      const th = element("th", "", column.label);
+    const flexible = this.columns.findIndex((column) => column.width === "");
+    this.columns.forEach((column, index) => {
+      const th = element("th");
       th.style.width = column.width;
+      this.renderHead(column, th);
+      if (flexible !== -1 && index !== flexible && column.label !== "") {
+        th.append(this.resizeHandle(column, index < flexible));
+      }
       tr.append(th);
-    }
+    });
     head.append(tr);
     return head;
   }
 
+  /**
+   * Border of a column to drag (a double click restores the default width). The flexible column
+   * gains or loses the difference, so the border to drag is the one on its side: the right one
+   * of the columns before it, the left one of the columns after it.
+   */
+  private resizeHandle(column: Column, right: boolean): HTMLElement {
+    const { columnWidths, onResize, table } = this.options;
+    const handle = element("span", `results-resize results-resize-${right ? "right" : "left"}`);
+    handle.title = "Drag to resize, double-click to reset";
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      const th = handle.closest("th")!;
+      const flexible = table.tHead!.rows[0]!.cells[this.columns.findIndex(({ width }) => width === "")]!;
+      const start = th.offsetWidth;
+      const max = start + flexible.offsetWidth - MIN_FLEXIBLE_WIDTH;
+      const move = ({ clientX }: PointerEvent): void => {
+        const change = right ? clientX - event.clientX : event.clientX - clientX;
+        columnWidths[column.id] = Math.round(Math.max(MIN_COLUMN_WIDTH, Math.min(start + change, max)));
+        th.style.width = `${columnWidths[column.id]}px`;
+      };
+      handle.setPointerCapture(event.pointerId);
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener(
+        "lostpointercapture",
+        () => {
+          handle.removeEventListener("pointermove", move);
+          onResize();
+        },
+        { once: true },
+      );
+    });
+    handle.addEventListener("dblclick", () => {
+      delete columnWidths[column.id];
+      this.columns = this.visibleColumns();
+      table.tHead?.replaceWith(this.head());
+      onResize();
+    });
+    return handle;
+  }
+
+  /** Header of a column: its label (sorts the rows) and the button of its field's filter. */
+  private renderHead(column: Column, th: HTMLTableCellElement): void {
+    const text = column.head ?? column.label;
+    if (column.sort === undefined) {
+      th.textContent = text;
+      return;
+    }
+    const { sort, filters } = this.query;
+    const label = element("button", "results-head-button results-sort", text);
+    label.type = "button";
+    label.dataset.sort = column.sort;
+    label.title = `Sort by ${column.label.toLowerCase()}`;
+    if (sort?.field === column.sort) {
+      th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
+      label.append(element("span", `fas fa-sort-${sort.descending ? "down" : "up"} ml-1`));
+    }
+    th.append(label);
+    if (column.field !== undefined) {
+      const active = filters[column.field] !== undefined;
+      const filter = element("button", `results-head-button results-filter-button${active ? " active" : ""}`);
+      filter.type = "button";
+      filter.dataset.field = column.field;
+      filter.title = `Filter by ${column.field}`;
+      filter.setAttribute("aria-label", filter.title);
+      filter.append(element("span", "fas fa-filter"));
+      th.append(filter);
+    }
+  }
+
   /** The tree of groups from the counts of every combination of the grouped fields. */
   private buildGroups(counts: GroupCount[]): void {
-    const [first] = this.groupBy as [string, ...string[]];
-    const twoLevels = this.groupBy.length > 1;
+    const [first] = this.query.groupBy as [string, ...string[]];
+    const twoLevels = this.query.groupBy.length > 1;
     const tops = new Map<string, Group>();
     for (const { values, count } of counts) {
       const topValues = { [first]: values[first] ?? null };
@@ -456,6 +695,7 @@ export class ResultsTable {
       countBadge: null,
       checkbox: null,
       rows: [],
+      offset: 0,
       total: null,
       loading: null,
       sentinel: null,
@@ -471,7 +711,7 @@ export class ResultsTable {
     checkbox.title = "Select the loaded rows of this group";
     const caret = element("span", "fas fa-caret-right results-group-caret");
     const label = element("span", "results-group-label");
-    const fields = level === 1 ? this.groupBy.slice(0, 1) : this.groupBy.slice(1);
+    const fields = level === 1 ? this.query.groupBy.slice(0, 1) : this.query.groupBy.slice(1);
     fields.forEach((name, index) => {
       if (index > 0) {
         label.append(" › ");
@@ -491,31 +731,20 @@ export class ResultsTable {
 
   /** Display of a field's value (group headers, cells). */
   private valueNode(name: string, value: Value, header = false): Node {
+    const text = valueLabel(name, value, this.options.statuses);
     if (value === null) {
-      return element("span", "text-muted", "(none)");
+      return element("span", "text-muted", text);
     }
-    switch (name) {
-      case "severity":
-        return severityBadge(String(value), !header);
-      case "status":
-        return document.createTextNode(
-          this.options.statuses.find((status) => status.id === value)?.name ?? String(value),
-        );
-      case "state":
-        return document.createTextNode(capitalize(String(value)));
-      case "agent_triaged":
-        return document.createTextNode(value ? "Status set by an agent" : "Status not set by an agent");
-      case "vulnerability":
-        return element("span", "text-smallcaps", String(value).replace(/[-_]/g, " "));
-      default:
-        return document.createTextNode(String(value));
+    if (name === "severity") {
+      return severityBadge(String(value), !header);
     }
+    return name === "vulnerability" ? element("span", "text-smallcaps", text) : document.createTextNode(text);
   }
 
-  /** Key of a last-level group: its values of the grouped fields, in their order (the
+  /** Key of a group: its values of the grouped fields, in their order (the
    * answers' objects don't keep it: Flask sorts their keys). */
   private key(values: Record<string, Value>): string {
-    return JSON.stringify(this.groupBy.map((name) => values[name] ?? null));
+    return JSON.stringify(this.query.groupBy.map((name) => values[name] ?? null));
   }
 
   private showCount(group: Group): void {
@@ -546,7 +775,7 @@ export class ResultsTable {
 
   /** Load the next page of a group's rows (nothing if all are loaded or a page is loading). */
   private loadRows(group: Group): Promise<void> {
-    if (group.loading === null && (group.total === null || group.rows.length < group.total)) {
+    if (group.loading === null && (group.total === null || group.offset < group.total)) {
       group.loading = this.fetchRows(group).finally(() => {
         group.loading = null;
       });
@@ -560,11 +789,18 @@ export class ResultsTable {
     try {
       page = await this.post<RowsPage>("rows", {
         within: group.values,
-        offset: group.rows.length,
+        offset: group.offset,
         limit: this.options.pageSize,
+        filters: this.query.filters,
+        sort: this.query.sort,
       });
     } catch (error) {
-      this.fail("Results not loaded", error);
+      if (generation === this.generation) {
+        this.fail("Results not loaded", error);
+        if (group.header === null && group.total === null) {
+          this.showMessage("Results not loaded.");
+        }
+      }
       return;
     }
     if (generation !== this.generation) {
@@ -574,16 +810,17 @@ export class ResultsTable {
     if (group.header === null) {
       // No grouping: the root group's total is the number of results
       this.total = page.total;
-      this.options.message.textContent = "No results.";
-      this.options.message.classList.toggle("d-none", page.total > 0);
+      this.showMessage(group.rows.length === 0 ? "No results." : null);
     }
     this.updateCheckboxes();
     this.changed();
   }
 
-  /** Add loaded rows at the end of a last-level group. */
-  private appendRows(group: Group, rows: Row[], total: number): void {
+  /** Add a page at the end of a last-level group, without the rows it already has. */
+  private appendRows(group: Group, page: Row[], total: number): void {
     group.total = total;
+    group.offset = page.length > 0 ? group.offset + page.length : total;
+    const rows = page.filter((row) => !this.loaded.has(row.id));
     const fragment = document.createDocumentFragment();
     for (const row of rows) {
       fragment.append(this.rowElement(row, group));
@@ -611,7 +848,12 @@ export class ResultsTable {
     const generation = this.generation;
     let page: RowsPage;
     try {
-      page = await this.post<RowsPage>("rows", { within: top.values, limit: this.options.pageSize });
+      page = await this.post<RowsPage>("rows", {
+        within: top.values,
+        limit: this.options.pageSize,
+        filters: this.query.filters,
+        sort: this.query.sort,
+      });
     } catch (error) {
       this.fail("Results not loaded", error);
       return;
@@ -635,7 +877,7 @@ export class ResultsTable {
 
   /** Keep a sentinel row at the end of a group while it has rows to load. */
   private updateSentinel(group: Group): void {
-    const more = group.total !== null && group.rows.length < group.total;
+    const more = group.total !== null && group.offset < group.total;
     if (!more) {
       if (group.sentinel !== null) {
         this.observer.unobserve(group.sentinel);
@@ -662,25 +904,43 @@ export class ResultsTable {
     const tr = element("tr", "tr-occurence");
     tr.id = `occurence-${row.id}`;
     tr.dataset.id = String(row.id);
-    for (const column of this.columns) {
-      const cell = element("td");
-      column.render(row, cell);
-      tr.append(cell);
-    }
     tr.classList.toggle("active", row.id === this.activeId);
     const loaded = { row, tr, group };
     this.loaded.set(row.id, loaded);
-    this.showStatus(loaded);
+    this.renderCells(loaded);
     return tr;
   }
 
-  /** Update the group counts (after status changes, when grouped by status). Rows stay in
-   * their group until the next reload. */
+  private renderCells(loaded: LoadedRow): void {
+    const cells = this.columns.map((column) => {
+      const cell = element("td");
+      column.render(loaded.row, cell);
+      return cell;
+    });
+    loaded.tr.replaceChildren(...cells);
+    this.showStatus(loaded);
+  }
+
+  /** Counts of every combination of the grouped fields, with the filters. */
+  private async fetchCounts(): Promise<GroupCount[]> {
+    const { groupBy, filters } = this.query;
+    return (await this.post<{ groups: GroupCount[] }>("groups", { by: groupBy, filters })).groups;
+  }
+
+  /** Update the group counts and the total (after status changes, when grouped or filtered by
+   * status). Rows stay in their group until the next load. */
   private async refreshCounts(): Promise<void> {
     const generation = this.generation;
-    let counts: GroupCount[];
+    let counts: GroupCount[] = [];
+    let total = 0;
     try {
-      counts = (await this.post<{ groups: GroupCount[] }>("groups", { by: this.groupBy })).groups;
+      if (this.query.groupBy.length === 0) {
+        const { filters } = this.query;
+        total = (await this.post<RowsPage>("rows", { filters, limit: 1 })).total;
+      } else {
+        counts = await this.fetchCounts();
+        total = counts.reduce((sum, group) => sum + group.count, 0);
+      }
     } catch (error) {
       this.fail("Group counts not updated", error);
       return;
@@ -700,13 +960,23 @@ export class ResultsTable {
     for (const group of [...this.groups, ...this.leaves]) {
       this.showCount(group);
     }
-    this.updateCheckboxes();
+    this.total = total;
+    this.changed();
   }
 
   // ------------ Rows: opening, status, selection
 
   private onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement;
+    const headButton = target.closest<HTMLElement>(".results-head-button");
+    if (headButton !== null) {
+      if (headButton.dataset.sort !== undefined) {
+        void this.toggleSort(headButton.dataset.sort);
+      } else {
+        this.options.onFilter(headButton.dataset.field ?? "", headButton);
+      }
+      return;
+    }
     const tr = target.closest("tr");
     if (tr === null) {
       return;
@@ -733,6 +1003,16 @@ export class ResultsTable {
       this.options.onDetails(loaded.row);
     } else if (target.closest(".table-status") === null) {
       this.open(loaded.row);
+    }
+  }
+
+  /** Sort by a key: ascending, then descending, then the default order. */
+  private async toggleSort(field: string): Promise<void> {
+    const { sort } = this.query;
+    if (sort?.field !== field) {
+      await this.load({ sort: { field, descending: false } });
+    } else {
+      await this.load({ sort: sort.descending ? null : { field, descending: true } });
     }
   }
 
@@ -832,24 +1112,29 @@ export class ResultsTable {
     }
   }
 
-  /** Group checkboxes: checked when all the group's rows are selected (loaded or not),
-   * indeterminate when some are. */
+  /** Group checkboxes: checked when all the group's rows are loaded and selected,
+   * indeterminate when some are selected. */
   private updateCheckboxes(): void {
-    const show = (group: Group, selected: number, total: number): void => {
-      if (group.checkbox !== null) {
-        group.checkbox.checked = total > 0 && selected === total;
-        group.checkbox.indeterminate = selected > 0 && selected < total;
-      }
-    };
     for (const top of this.groups) {
       const leaves = top.leaf ? [top] : top.children;
-      let selectedRows = 0;
+      let anySelected = false;
+      let allSelected = true;
       for (const leaf of leaves) {
         const selected = leaf.rows.filter((row) => this.selected.has(row.id)).length;
-        selectedRows += selected;
-        show(leaf, selected, leaf.total ?? leaf.count);
+        const complete = leaf.total !== null && leaf.sentinel === null;
+        const all = complete && selected > 0 && selected === leaf.rows.length;
+        this.showCheckbox(leaf, selected > 0, all);
+        anySelected ||= selected > 0;
+        allSelected &&= all;
       }
-      show(top, selectedRows, top.count);
+      this.showCheckbox(top, anySelected, anySelected && allSelected);
+    }
+  }
+
+  private showCheckbox({ checkbox }: Group, some: boolean, all: boolean): void {
+    if (checkbox !== null) {
+      checkbox.checked = all;
+      checkbox.indeterminate = some && !all;
     }
   }
 

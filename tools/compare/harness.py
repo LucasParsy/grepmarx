@@ -303,14 +303,10 @@ def project_and_scan():
         f"/analysis/{aid}/results/rows",
         c.post(f"/analysis/{aid}/results/rows", json={"limit": 2000}),
     )
-    for vid, _, occs in vulns:
+    for _, _, occs in vulns:
         for oid in occs:
             get(f"codeview_{oid}", f"/analysis/codeview/{oid}")
             get(f"occ_details_{oid}", f"/analysis/occurence_details/{oid}")
-            get(
-                f"save_status_{oid}",
-                f"/analysis/occurences_table/{oid}/save_status?vulnerabilityId={vid}&status=1",
-            )
     if ai_id:
         get("inspector", f"/analysis/inspector/{ai_id}")
     if tag_id:

@@ -131,6 +131,10 @@ def test_rows_order_and_paging(q) -> None:
             {"severity": {"in": ["high"]}, "file": {"contains": "b", "not_contains": "test"}},
             ["b.js"],
         ),
+        # global search: any text field (rule, file, snippet)
+        ({"any": {"contains": "EVAL"}}, ["app.py"]),
+        ({"any": {"contains": "b."}}, ["b.php", "b.js"]),
+        ({"any": {"contains": "(x)"}, "severity": {"in": ["high"]}}, ["a.js"]),
     ],
 )
 def test_filters(q, filters, files) -> None:
@@ -148,6 +152,9 @@ def test_filters(q, filters, files) -> None:
         {"file": {"contains": ""}},
         {"file": {"regex": "("}},  # invalid regex
         {"file": "a.js"},
+        {"any": {"regex": "x"}},
+        {"any": {"contains": ""}},
+        {"any": "x"},
         ["file"],
     ],
 )
@@ -155,6 +162,50 @@ def test_invalid_filters(q, filters) -> None:
     module, analysis_id = q
     with pytest.raises(module.QueryError):
         module.rows(analysis_id, filters)
+
+
+def test_rule_id_separators(q) -> None:
+    """Rule ids are shown with spaces: "-", "_" and spaces are equivalent when searching them."""
+    from app import db
+    from app.analysis.models import Vulnerability
+
+    _, analysis_id = q
+    rule = Vulnerability.query.filter_by(analysis_id=analysis_id, title="eval").one()
+    rule.title = "code-eval_call"
+    db.session.flush()
+    for text in ("code eval call", "Code-Eval", "eval_call"):
+        for field in ("vulnerability", "any"):
+            assert _files(q, {field: {"contains": text}}) == ["app.py"], (field, text)
+    assert "app.py" not in _files(q, {"vulnerability": {"not_contains": "eval call"}})
+    db.session.rollback()
+
+
+@pytest.mark.parametrize(
+    ("field", "descending", "files"),
+    [
+        ("severity", True, ["app.py", "a.js", "b.js", "test/c.js", "a.php", "b.php"]),
+        ("vulnerability", False, ["app.py", "a.php", "b.php", "a.js", "b.js", "test/c.js"]),
+        # Folder ("" at the root), then the default order
+        ("folder", True, ["test/c.js", "a.php", "b.php", "a.js", "b.js", "app.py"]),
+        ("file_name", False, ["a.js", "a.php", "app.py", "b.js", "b.php", "test/c.js"]),
+        ("status", True, ["test/c.js", "b.js", "a.php", "b.php", "a.js", "app.py"]),
+        ("line", False, ["a.php", "b.php", "a.js", "b.js", "test/c.js", "app.py"]),
+    ],
+)
+def test_rows_sort(q, field, descending, files) -> None:
+    module, analysis_id = q
+    _, rows = module.rows(analysis_id, sort={"field": field, "descending": descending})
+    assert [d.finding.file_path for d in rows] == files
+
+
+def test_rows_sort_missing_values_and_errors(q) -> None:
+    module, analysis_id = q
+    for descending in (False, True):
+        _, rows = module.rows(analysis_id, sort={"field": "snippet", "descending": descending})
+        assert rows[-1].snippet is None
+    for sort in ("file", {}, {"field": "id"}, {"field": []}, {"field": "file", "descending": 1}):
+        with pytest.raises(module.QueryError):
+            module.rows(analysis_id, sort=sort)
 
 
 def test_group_counts(q) -> None:
@@ -244,7 +295,7 @@ def _detection_ids(db_context, analysis_id: int) -> dict[str, int]:
         return {d.finding.file_path: d.id for d in detections}
 
 
-def test_results_groups_and_rows(client, analysis_id) -> None:
+def test_results_groups_and_rows(app, client, analysis_id) -> None:
     url = f"/analysis/{analysis_id}/results"
     response = client.post(
         f"{url}/groups",
@@ -272,12 +323,23 @@ def test_results_groups_and_rows(client, analysis_id) -> None:
         "state": "new",
         "agent_triaged": False,
     }
+    response = client.post(
+        f"{url}/rows", json={"sort": {"field": "file", "descending": True}, "limit": 1}
+    )
+    assert response.json["rows"][0]["file"] == "test/c.js"
+    # A named group is valid in Python (and SQLite, which uses it), not in PostgreSQL
+    response = client.post(f"{url}/rows", json={"filters": {"file": {"regex": "(?P<x>a)"}}})
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("postgresql"):
+        assert response.status_code == 400 and "regular expression" in response.json["error"]
+    else:
+        assert response.status_code == 200
     # Errors: JSON with a message
     for endpoint, body in [
         ("groups", {"by": "file"}),
         ("groups", {"by": ["snippet"]}),
         ("rows", {"filters": {"file": {"regex": "("}}}),
         ("rows", {"limit": "10"}),
+        ("rows", {"sort": {"field": "nope"}}),
         ("rows", ["not", "an", "object"]),
     ]:
         response = client.post(f"{url}/{endpoint}", json=body)

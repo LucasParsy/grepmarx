@@ -79,7 +79,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 162 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 176 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -124,7 +124,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   scans). Fingerprint = hash(tool, rule id, file path, normalized matched code, rank among
   identical matches), from `analysis/detections.py`; columns are 1-based *bytes*. Deleting
   analyses must call `remove_orphan_findings()` (findings no analysis detects any more).
-  Workbench URLs (`/analysis/codeview/<id>`, `occurence_details`, `save_status`) take detection
+  Workbench URLs (`/analysis/codeview/<id>`, `occurence_details`) take detection
   ids.
 - Triage (`analysis/triage.py`): change a finding's status only through `set_status()`, which
   records a `TriageEvent` (author, old / new status, reason, batch id) and sets / clears
@@ -132,11 +132,13 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   always a user (an agent acts on behalf of its API token's user, flagged `by_agent`);
   `author_name` is kept so history survives user deletion. Both
   append to the finding's collections: since SQLAlchemy 2.0, setting `child.finding = f` alone
-  doesn't add the child to the session. `save_status` and the comment route are POST forms with
-  CSRF (the workbench page renders the token used by its scripts).
+  doesn't add the child to the session. Statuses change through the
+  workbench's JSON `status` endpoint; the details modal's comment route is a POST form with CSRF
+  (the workbench page renders the token used by its scripts).
 - Results query (`analysis/findings_query.py`): filtering (JSON `{field: {operator: value}}`),
   grouping and paging of an analysis' rows run in SQL, for the workbench and later the API /
-  MCP; a new filterable column is an entry in `FIELDS`. Bulk status changes go through
+  MCP; a new filterable column is an entry in `FIELDS`, a new sort
+  key one in `SORTS`; the filter `{"any": {"contains": text}}` searches every text field. Bulk status changes go through
   `triage.set_status_bulk()` (one batch id); `select_findings()` resolves a "filters + group"
   selection (API / MCP). The workbench's JSON endpoints (`/analysis/<id>/results/groups`,
   `rows`, `status`, `comment`, in `analysis/routes.py`) take JSON bodies; `status` / `comment`
@@ -144,7 +146,9 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   belong to the analysis (`findings_query.detection_findings()`). The workbench's results table
   (`frontend/src/lib/results_table.ts`) is built from them: groups from one `groups` request
   (every combination of the grouped fields), rows a page at a time (`WORKBENCH_PAGE_SIZE`);
-  the fields, their labels and enum values come from `findings_query.fields_info()`. Flask's
+  the fields, their labels and enum values come from `findings_query.fields_info()`. Its filters
+  (popover, chips) are in `lib/results_filters.ts`. Rows stay displayed after a status change even
+  if they no longer match: `setStatus()` moves the groups' next offset back so that no row is skipped. Flask's
   `jsonify` sorts object keys: never rely on the key order of an answer.
 - Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),
   first / last seen and fixed-in analyses, `Analysis.new_findings_count` / `fixed_findings_count`
