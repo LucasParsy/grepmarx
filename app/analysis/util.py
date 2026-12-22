@@ -49,11 +49,6 @@ from app.constants import (
     OPENGREP_TIMEOUT,
     RULE_EXTENSIONS,
     RULES_PATH,
-    SEVERITY_CRITICAL,
-    SEVERITY_HIGH,
-    SEVERITY_INFO,
-    SEVERITY_LOW,
-    SEVERITY_MEDIUM,
     STATUS_ABORTED,
     STATUS_ANALYZING,
     STATUS_ERROR,
@@ -523,32 +518,6 @@ def copy_rules(src: str, rules: dict[str, str]) -> None:
             yaml.dump(
                 {"rules": selected}, f, Dumper=YAML_DUMPER, sort_keys=False, allow_unicode=True
             )
-
-
-def vulnerabilities_sorted_by_severity(analysis):
-    """Get vulnerabilities of an analysis sorted by their severity level (most critical first).
-
-    Args:
-        analysis (Analysis): analysis object populated with vulnerabilities
-
-    Returns:
-        list: vulnerability objects sorted by severity
-    """
-    r_vulns = []
-    for severity in (
-        SEVERITY_CRITICAL,
-        SEVERITY_HIGH,
-        SEVERITY_MEDIUM,
-        SEVERITY_LOW,
-        SEVERITY_INFO,
-    ):
-        r_vulns += [vuln for vuln in analysis.vulnerabilities if vuln.severity == severity]
-    return r_vulns
-
-
-##
-## SCA scan utils
-##
 
 
 def sca_scan(analysis: Analysis) -> tuple[list[dict], list[str]]:

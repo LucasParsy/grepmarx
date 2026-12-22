@@ -93,37 +93,91 @@ mark, .mark {
     background-color: rgba(255, 166, 0, 0.50) !important;
 }
 
-/* Badges for occurences count to the right */
-.badge.vulnerabilities-list {
-    float: right;
-    margin-top: 0.45em;
-    color: #808080;
-}
-
 /* Small caps for vulnerabilities titles */
 .text-smallcaps {
     font-variant: all-petite-caps;
 }
 
-/* Vulnerability list colors */
-.workbench-list-group-item {
-    color: var(--text-default) !important;
+/* ------------ Results table: toolbar, groups, selection */
+
+/* Not clipped (the group picker's menu overflows it): the table scrolls in .results-scroll */
+.split.results-panel {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
 }
 
-.dark-mode .workbench-list-group-item {
-    color: var(--light) !important;
+.results-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
 }
 
-.workbench-list-group-item.active {
-    background-color: var(--gray) !important;
-    border-color: var(--gray) !important;
-    color: var(--light) !important;
+.results-selection {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
 }
 
-/* Fix active items margin to avoid a jiggle effect when dynamically (de)activating items */
-.list-group-item+.list-group-item.active {
-    margin-top: 0;
-    border-top-width: 0;
+.results-selection select {
+    width: auto;
+}
+
+.results-selection input {
+    width: 16rem;
+}
+
+.results-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.results-group td {
+    cursor: pointer;
+    user-select: none;
+    background-color: #e9ecef;
+    font-weight: 600;
+}
+
+.results-group-2 td {
+    padding-left: 2rem;
+    background-color: #f4f6f9;
+    font-weight: normal;
+}
+
+.dark-mode .results-group td {
+    background-color: #3f474e;
+}
+
+.dark-mode .results-group-2 td {
+    background-color: #454d55;
+}
+
+.results-group-select {
+    margin-right: 0.5rem;
+    vertical-align: middle;
+}
+
+.results-group-caret {
+    width: 1rem;
+}
+
+/* Rows of a closed group (its header stays) */
+.results-group-closed tr:not(.results-group) {
+    display: none;
+}
+
+.results-select-cell {
+    cursor: pointer;
+}
+
+.results-more td {
+    text-align: center;
+    color: #6c757d;
 }
 
 /* Fixed toolbar on top */
@@ -189,6 +243,8 @@ mark, .mark {
 /* Occurences table displays values on one line */
 .occurences-table {
     white-space: nowrap;
+    /* Column widths from the header: fixed ones (rem) kept, the others share the rest */
+    table-layout: fixed;
 }
 
 /* Occurences table hides overflow text */
@@ -257,4 +313,10 @@ mark, .mark {
 .loader-wheel {
     margin-top: 100px;
     margin-left: 40%;
+}
+
+/* Status select, then the agent icon on the same line */
+.table-status .results-status {
+    display: inline-block;
+    width: calc(100% - 1.5rem);
 }

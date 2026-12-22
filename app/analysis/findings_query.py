@@ -68,11 +68,13 @@ class QueryError(ValueError):
 class Field:
     """A field rows can be filtered on and, if ``groupable``, grouped by.
 
-    ``values`` lists the allowed values of an enum field, in their display order (most
-    important first); groups of a text field are sorted alphabetically.
+    ``label`` is its name in the UI. ``values`` lists the allowed values of an enum field, in
+    their display order (most important first); groups of a text field are sorted
+    alphabetically.
     """
 
     column: Any  # model attribute
+    label: str
     kind: str
     values: tuple = ()
     groupable: bool = True
@@ -88,20 +90,39 @@ class Field:
 
 
 FIELDS: dict[str, Field] = {
-    "vulnerability": Field(Vulnerability.title, TEXT),
+    "vulnerability": Field(Vulnerability.title, "Vulnerability", TEXT),
     "severity": Field(
         Vulnerability.severity,
+        "Severity",
         ENUM,
         (SEVERITY_CRITICAL, SEVERITY_HIGH, SEVERITY_MEDIUM, SEVERITY_LOW, SEVERITY_INFO),
     ),
-    "file": Field(Finding.file_path, TEXT),
-    "snippet": Field(Detection.snippet, TEXT, groupable=False),
-    "status": Field(Finding.status, ENUM, tuple(s["id"] for s in STATUS)),
+    "file": Field(Finding.file_path, "File", TEXT),
+    "snippet": Field(Detection.snippet, "Snippet", TEXT, groupable=False),
+    "status": Field(Finding.status, "Status", ENUM, tuple(s["id"] for s in STATUS)),
     "state": Field(
-        Finding.state, ENUM, (FINDING_NEW, FINDING_REOPENED, FINDING_OPEN, FINDING_FIXED)
+        Finding.state,
+        "State",
+        ENUM,
+        (FINDING_NEW, FINDING_REOPENED, FINDING_OPEN, FINDING_FIXED),
     ),
-    "agent_triaged": Field(Finding.agent_triaged, ENUM, (True, False)),
+    "agent_triaged": Field(Finding.agent_triaged, "Agent triaged", ENUM, (True, False)),
 }
+
+
+def fields_info() -> list[dict[str, Any]]:
+    """The fields as JSON-friendly descriptions (name, label, kind, groupable, enum values in
+    display order), for the clients building filters and groups."""
+    return [
+        {
+            "name": name,
+            "label": field.label,
+            "kind": field.kind,
+            "groupable": field.groupable,
+            "values": list(field.values),
+        }
+        for name, field in FIELDS.items()
+    ]
 
 
 def _field(name: str, *, groupable: bool = False) -> Field:

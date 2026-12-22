@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -168,19 +169,36 @@ def test_project_pages_after_scan(client, scanned_project) -> None:
 
 
 def test_workbench_lists_finding(client, scanned_project) -> None:
-    response = client.get(f"/analysis/workbench/{scanned_project['analysis_id']}")
+    """The workbench page carries the results table settings; its rows come from the results
+    endpoints."""
+    analysis_id = scanned_project["analysis_id"]
+    response = client.get(f"/analysis/workbench/{analysis_id}")
     assert response.status_code == 200
-    # the vulnerabilities list shows the rule id with spaces instead of dashes
-    assert SAMPLE_RULE_ID.replace("-", " ") in response.get_data(as_text=True)
+    data = re.search(
+        r'<script type="application/json" id="workbench-data">(.*?)</script>',
+        response.get_data(as_text=True),
+        re.DOTALL,
+    )
+    settings = json.loads(data.group(1))
+    assert settings["analysis_id"] == analysis_id
+    assert {"vulnerability", "severity", "file", "status"} <= {
+        f["name"] for f in settings["fields"] if f["groupable"]
+    }
+    groups = client.post(
+        f"/analysis/{analysis_id}/results/groups", json={"by": ["vulnerability"]}
+    ).json["groups"]
+    assert {"values": {"vulnerability": SAMPLE_RULE_ID}, "count": 1} in groups
 
 
-def test_occurence_views(client, vulnerability) -> None:
+def test_occurence_views(client, scanned_project, vulnerability) -> None:
     occurence_id = vulnerability["detections"][0]["id"]
-    response = client.get(f"/analysis/occurences_table/{vulnerability['id']}")
-    assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert 'title="src/"' in html and 'title="app.py"' in html
-    assert "return eval(x)" in html
+    with_rows = client.post(
+        f"/analysis/{scanned_project['analysis_id']}/results/rows",
+        json={"within": {"vulnerability": SAMPLE_RULE_ID}},
+    ).json
+    (row,) = with_rows["rows"]
+    assert row["id"] == occurence_id
+    assert row["file"] == "src/app.py" and "return eval(x)" in row["snippet"]
     response = client.get(f"/analysis/codeview/{occurence_id}")
     assert response.status_code == 200
     assert "return eval(x)" in response.get_data(as_text=True)

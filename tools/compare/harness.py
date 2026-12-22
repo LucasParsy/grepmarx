@@ -290,9 +290,20 @@ def project_and_scan():
         )
         aid = an.id
     get("workbench", f"/analysis/workbench/{aid}")
+    # The results table's requests (the page script fills the table from them)
+    save(
+        "results_groups",
+        "POST",
+        f"/analysis/{aid}/results/groups",
+        c.post(f"/analysis/{aid}/results/groups", json={"by": ["severity", "vulnerability"]}),
+    )
+    save(
+        "results_rows",
+        "POST",
+        f"/analysis/{aid}/results/rows",
+        c.post(f"/analysis/{aid}/results/rows", json={"limit": 2000}),
+    )
     for vid, _, occs in vulns:
-        get(f"occ_table_{vid}", f"/analysis/occurences_table/{vid}")
-        post(f"occ_table_post_{vid}", f"/analysis/occurences_table/{vid}", {})
         for oid in occs:
             get(f"codeview_{oid}", f"/analysis/codeview/{oid}")
             get(f"occ_details_{oid}", f"/analysis/occurence_details/{oid}")

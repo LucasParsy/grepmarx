@@ -1,17 +1,30 @@
 /**
  * Copyright (c) 2021 - present Orange Cyberdefense
  *
- * Workbench page (analysis_workbench.html): split panes, results lists, code view with the
- * matched code highlighted, triage (status changes and comments).
+ * Workbench page (analysis_workbench.html): split panes, results table (grouping, selection,
+ * bulk triage), code view with the matched code highlighted, triage (status changes and
+ * comments).
  */
 
-import "../common";
+import { showToast } from "../common";
+import $ from "jquery";
 import "enlighterjs/dist/enlighterjs.min.css";
 import EnlighterJS from "enlighterjs/dist/enlighterjs.min.js";
 import Mark from "mark.js";
 import Split from "split.js";
 import { byId, fetchHtml, jsonData } from "../lib/dom";
 import { expose } from "../lib/expose";
+import { type FieldInfo, ResultsTable, type Status } from "../lib/results_table";
+
+interface WorkbenchData {
+  analysis_id: number;
+  fields: FieldInfo[];
+  statuses: Status[];
+  max_group_fields: number;
+  page_size: number;
+}
+
+const data = jsonData<WorkbenchData>("workbench-data");
 
 // ------------ Split.js layout
 
@@ -21,48 +34,22 @@ Split(["#code", "#results"], {
   gutterSize: 6,
   cursor: "row-resize",
 });
-Split(["#vulnerabilities", "#occurences"], {
-  sizes: [20, 80],
-  gutterSize: 6,
-  cursor: "col-resize",
-});
 
 // ------------ Asynchronous elements loading
 
 /** Load the details modal of an occurence (detection). */
-async function ajaxOccurenceDetails(_el: unknown, occurenceId: string): Promise<void> {
+async function ajaxOccurenceDetails(occurenceId: number | string): Promise<void> {
   byId("modal-occurence-details").innerHTML = await fetchHtml(
     `/analysis/occurence_details/${occurenceId}`,
   );
 }
 
-/** Show the occurences table of a vulnerability (and mark its list item as active), then
- * the code of its first occurence. */
-async function ajaxOccurencesTable(el: HTMLElement | null, vulnerabilityId: string): Promise<void> {
-  if (el !== null) {
-    for (const item of document.querySelectorAll(".workbench-list-group-item.active")) {
-      item.classList.remove("active");
-    }
-    el.classList.add("active");
-  }
-  const loading = byId("occurences-load");
-  loading.style.visibility = "visible";
-  byId("occurences-dyn").innerHTML = await fetchHtml(`/analysis/occurences_table/${vulnerabilityId}`);
-  loading.style.visibility = "hidden";
-  // Show the code of the table's first occurence
-  const table = document.querySelector<HTMLTableElement>(".occurences-table");
-  table?.rows[1]?.cells[0]?.click();
-}
-
-/** Show the code of an occurence (and mark its table row as active). */
-async function ajaxOccurenceCode(el: HTMLElement | null, occurenceId: string): Promise<void> {
-  if (el !== null) {
-    for (const row of document.querySelectorAll(".tr-occurence.active")) {
-      row.classList.remove("active");
-    }
-    el.parentElement?.classList.add("active");
-  }
+/** Show the code of an occurence (or the error page, without highlighting). */
+async function ajaxOccurenceCode(occurenceId: number | string): Promise<void> {
   byId("code").innerHTML = await fetchHtml(`/analysis/codeview/${occurenceId}`);
+  if (document.getElementById("anchor-line") === null) {
+    return;
+  }
   highLightCode(
     byId("anchor-line").innerText,
     byId("anchor-col-start").innerText,
@@ -235,52 +222,31 @@ function csrfToken(): string | null {
   return input ? input.value : null;
 }
 
-/** Show a status in the findings table: row color and select value. */
-function showStatus(occurenceId: string, status: string): void {
-  const row = document.getElementById(`occurence-${occurenceId}`);
-  if (row === null) {
-    return;
-  }
-  row.classList.toggle("confirmed", status === "1");
-  row.classList.toggle("false-positive", status === "2");
-  const select = row.querySelector<HTMLSelectElement>('select[name="status"]');
-  if (select !== null) {
-    select.value = status;
-  }
-}
-
-/** Save the triage status of an occurence's finding (recorded in its history). */
-async function saveStatus(occurenceId: string, status: string, reason?: string): Promise<void> {
-  const data = new FormData();
-  data.append("status", status);
-  if (reason) {
-    data.append("reason", reason);
-  }
-  const token = csrfToken();
-  if (token) {
-    data.append("csrf_token", token);
-  }
-  showStatus(occurenceId, status);
-  try {
-    const response = await fetch(`/analysis/occurences_table/${occurenceId}/save_status`, {
-      method: "POST",
-      body: data,
-    });
-    if (!response.ok) {
-      throw new Error(`Status not saved (HTTP ${response.status}).`);
-    }
-  } catch (error) {
-    console.error("Error:", error);
-  }
-}
+const table = new ResultsTable({
+  analysisId: data.analysis_id,
+  fields: data.fields,
+  statuses: data.statuses,
+  pageSize: data.page_size,
+  csrfToken: csrfToken(),
+  table: byId<HTMLTableElement>("results-table"),
+  scroller: byId("results-scroll"),
+  message: byId("results-message"),
+  onOpen: (row) => void ajaxOccurenceCode(row.id),
+  onDetails: (row) => void ajaxOccurenceDetails(row.id),
+  onChange: showSelection,
+});
 
 /** Status form of the details modal: save, then reload the modal (history). The form's
  * onsubmit prevents the default submission. */
 async function submitTriageStatus(form: HTMLFormElement, occurenceId: string): Promise<void> {
   const field = (name: string): string =>
     (form.elements.namedItem(name) as HTMLSelectElement | HTMLTextAreaElement).value;
-  await saveStatus(occurenceId, field("status"), field("reason"));
-  await ajaxOccurenceDetails(null, occurenceId);
+  try {
+    await table.setStatus([Number(occurenceId)], Number(field("status")), field("reason") || undefined);
+  } catch (error) {
+    showToast("error", `Status not saved: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  await ajaxOccurenceDetails(occurenceId);
 }
 
 /** Comment form of the details modal: the response is the modal with the new comment
@@ -298,19 +264,138 @@ async function submitComment(form: HTMLFormElement, occurenceId: string): Promis
   }
 }
 
+// ------------ Selection and bulk actions
+
+function showSelection(selected: number, total: number): void {
+  byId("results-total").textContent = `${total} result${total === 1 ? "" : "s"}`;
+  byId("selection-actions").classList.toggle("d-none", selected === 0);
+  byId("selection-count").textContent = `${selected} selected`;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+byId("selection-clear").addEventListener("click", () => table.clearSelection());
+
+byId("bulk-status-apply").addEventListener("click", async () => {
+  const status = Number(byId<HTMLSelectElement>("bulk-status").value);
+  const reasonInput = byId<HTMLInputElement>("bulk-reason");
+  try {
+    const changed = await table.setStatus(table.selectedIds(), status, reasonInput.value || undefined);
+    reasonInput.value = "";
+    showToast("success", `Status changed on ${changed} finding${changed === 1 ? "" : "s"}.`);
+  } catch (error) {
+    showToast("error", `Status not saved: ${errorText(error)}`);
+  }
+});
+
+byId("bulk-comment-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = byId<HTMLTextAreaElement>("bulk-comment-text");
+  try {
+    const commented = await table.comment(table.selectedIds(), text.value);
+    text.value = "";
+    $("#modal-bulk-comment").modal("hide");
+    showToast("success", `Comment added to ${commented} finding${commented === 1 ? "" : "s"}.`);
+  } catch (error) {
+    showToast("error", `Comment not saved: ${errorText(error)}`);
+  }
+});
+
+byId("results-refresh").addEventListener("click", () => void table.reload());
+
+// ------------ Grouping
+
+const GROUP_BY_KEY = "grepmarx.workbench.groupBy";
+const DEFAULT_GROUP_BY = ["severity", "vulnerability"];
+const groupable = data.fields.filter((field) => field.groupable);
+
+/** Grouping saved in the browser (dropping unknown fields), or the default one. */
+function savedGroupBy(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(GROUP_BY_KEY) ?? "null");
+    if (Array.isArray(saved)) {
+      return saved
+        .filter((name) => groupable.some((field) => field.name === name))
+        .slice(0, data.max_group_fields);
+    }
+  } catch {
+    // invalid saved value: default grouping
+  }
+  return DEFAULT_GROUP_BY;
+}
+
+let groupBy = savedGroupBy();
+
+/** Group picker menu: one item per groupable field, then "No grouping". */
+function buildGroupPicker(): void {
+  const menu = byId("group-picker-menu");
+  for (const field of groupable) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "dropdown-item d-flex justify-content-between align-items-center";
+    item.dataset.field = field.name;
+    const badge = document.createElement("span");
+    badge.className = "badge badge-primary ml-3";
+    item.append(field.label, badge);
+    menu.append(item);
+  }
+  const divider = document.createElement("div");
+  divider.className = "dropdown-divider";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "dropdown-item";
+  clear.dataset.field = "";
+  clear.textContent = "No grouping";
+  menu.append(divider, clear);
+}
+
+/** Show the grouping: label "A › B › C", menu items numbered in the order picked (updated in
+ * place, so the focused item keeps the focus). */
+function showGroupPicker(): void {
+  const label = (name: string): string => groupable.find((field) => field.name === name)?.label ?? name;
+  byId("group-picker-label").textContent = groupBy.length ? groupBy.map(label).join(" › ") : "none";
+  for (const item of byId("group-picker-menu").querySelectorAll<HTMLButtonElement>("button[data-field]")) {
+    const name = item.dataset.field ?? "";
+    if (name === "") {
+      continue;
+    }
+    const position = groupBy.indexOf(name);
+    item.disabled = position === -1 && groupBy.length >= data.max_group_fields;
+    item.querySelector(".badge")!.textContent = position === -1 ? "" : String(position + 1);
+  }
+}
+
+/** A menu item adds its field after the picked ones, or removes it; the menu stays open. */
+byId("group-picker-menu").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const item = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-field]");
+  if (item === null) {
+    return;
+  }
+  const name = item.dataset.field ?? "";
+  if (name === "") {
+    groupBy = [];
+  } else if (groupBy.includes(name)) {
+    groupBy = groupBy.filter((picked) => picked !== name);
+  } else if (groupBy.length < data.max_group_fields) {
+    groupBy = [...groupBy, name];
+  }
+  localStorage.setItem(GROUP_BY_KEY, JSON.stringify(groupBy));
+  showGroupPicker();
+  void table.load(groupBy);
+});
+
 expose({
-  ajaxOccurenceDetails,
-  ajaxOccurencesTable,
-  ajaxOccurenceCode,
   highLightCode,
   highlightSelectedCode,
-  saveStatus,
   submitTriageStatus,
   submitComment,
 });
 
-// ------------ Initial display: the first vulnerability's occurences and code
+// ------------ Initial display: the results, the first row's code
 
-const initial = jsonData<{ vulnerability: string; detection: string }>("workbench-data");
-void ajaxOccurenceCode(null, initial.detection);
-void ajaxOccurencesTable(null, initial.vulnerability);
+buildGroupPicker();
+showGroupPicker();
+void table.load(groupBy);

@@ -38,6 +38,19 @@ function showFlashMessages(): void {
 
 showFlashMessages();
 
+/** Show a message (plain text) as a toast, like a flash message of the same category;
+ * success toasts hide after a few seconds. */
+export function showToast(category: "success" | "warning" | "error", text: string): void {
+  const body = document.createElement("div");
+  body.textContent = text;
+  $(document).Toasts("create", {
+    autohide: category === "success",
+    delay: 4000,
+    ...FLASH_TOASTS[category]!,
+    body: body.innerHTML,
+  });
+}
+
 // ------------ New project form
 
 /** Upload the new project form (with its progress bar), then go to the scan form. */

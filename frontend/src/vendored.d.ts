@@ -16,11 +16,15 @@ interface AdminLteToast {
   subtitle?: string;
   body?: string;
   autohide?: boolean;
+  /** Milliseconds before an autohide toast hides. */
+  delay?: number;
 }
 
 interface JQuery {
   /** AdminLTE toasts. */
   Toasts(action: "create", toast: AdminLteToast): JQuery;
+  /** Bootstrap modals. */
+  modal(action: "show" | "hide" | "toggle"): JQuery;
   /** Select2 (select boxes with search). */
   select2(): JQuery;
 }

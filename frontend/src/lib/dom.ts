@@ -20,3 +20,24 @@ export async function fetchHtml(url: string): Promise<string> {
 export function jsonData<T>(id: string): T {
   return JSON.parse(byId(id).textContent ?? "") as T;
 }
+
+/** POST a JSON body and return the JSON answer; throws an Error with the answer's `error`
+ * message (or the HTTP status) when the request fails. */
+export async function postJson<T>(url: string, body: unknown, csrfToken?: string | null): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (csrfToken) {
+    headers["X-CSRFToken"] = csrfToken;
+  }
+  const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch {
+    // not JSON: an error page (session expired, server error)
+  }
+  if (!response.ok) {
+    const message = (data as { error?: string } | null)?.error;
+    throw new Error(message ?? `HTTP ${response.status}`);
+  }
+  return data as T;
+}

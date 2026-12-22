@@ -39,7 +39,6 @@ from app.analysis.models import (
     Detection,
     InspectorTag,
     Match,
-    Vulnerability,
     VulnerableDependency,
 )
 from app.analysis.triage import add_comment, set_status, set_status_bulk
@@ -52,7 +51,6 @@ from app.analysis.util import (
     remove_analysis,
     sort_md_options,
     stop_analysis,
-    vulnerabilities_sorted_by_severity,
 )
 from app.base import util
 from app.constants import (
@@ -206,10 +204,16 @@ def analysis_remove(analysis_id):
 # Workbench
 #
 
+# Rows per request of the workbench's results table: large pages, the next one loads when the
+# table is scrolled to its end
+WORKBENCH_PAGE_SIZE = 2000
+
 
 @blueprint.route("/analysis/workbench/<analysis_id>")
 @login_required
 def analysis_workbench(analysis_id):
+    """Workbench: code view and the analysis' results table, which the page script fills
+    from the results endpoints (below)."""
     analysis = Analysis.query.filter_by(id=analysis_id).first_or_404()
     # Check if the user has access to the project
     if not has_access(current_user, analysis.project):
@@ -219,13 +223,20 @@ def analysis_workbench(analysis_id):
         return redirect(
             url_for("projects_blueprint.projects_dashboard", project_id=analysis.project.id)
         )
-    vulnerabilities = vulnerabilities_sorted_by_severity(analysis)
     return render_template(
         "analysis_workbench.html",
         user=current_user,
-        vulnerabilities=vulnerabilities,
-        # Its CSRF token is sent with the status changes of the findings table
+        workbench={
+            "analysis_id": analysis.id,
+            "fields": findings_query.fields_info(),
+            "statuses": STATUS,
+            "max_group_fields": findings_query.MAX_GROUP_FIELDS,
+            "page_size": WORKBENCH_PAGE_SIZE,
+        },
+        # Its CSRF token is sent with the status changes and comments of the results table
         triage_form=TriageStatusForm(),
+        comment_max_length=FINDING_MAX_COMMENT_LENGTH,
+        reason_max_length=FINDING_MAX_REASON_LENGTH,
         segment="",
     )
 
@@ -456,18 +467,6 @@ def results_comment(analysis_id):
         add_comment(finding, text, current_user)
     db.session.commit()
     return jsonify({"commented": len(findings)})
-
-
-@blueprint.route("/analysis/occurences_table/<vulnerability_id>", methods=["POST", "GET"])
-@login_required
-def analysis_occurences_table(vulnerability_id):
-    vulnerability = Vulnerability.query.filter_by(id=vulnerability_id).first_or_404()
-    # Check if the user has access to the project
-    if not has_access(current_user, vulnerability.analysis.project):
-        return render_template("403.html"), 403
-    return render_template(
-        "analysis_occurences_table.html", vulnerability=vulnerability, status=STATUS
-    )
 
 
 #

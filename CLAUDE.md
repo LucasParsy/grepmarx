@@ -79,7 +79,7 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   real opengrep + AppInspector scan (eager celery) and a real depscan scan
   (`tests/test_sca.py`, skipped without a downloaded vdb). It runs in a temporary cwd holding
   its own `data/` and an `app/` symlink; the temp dir is kept only after a failure.
-- Expected today: 161 passed, 2 skipped (network). Keep the default run fast: a slow test
+- Expected today: 162 passed, 2 skipped (network). Keep the default run fast: a slow test
   (> ~2 s, check with `--durations=10`) goes behind `pytest.mark.network` or gets cheaper fixtures.
 - In tests, open `db_context()` only around queries, never around client requests (a
   request reuses the current app context and its teardown detaches loaded objects).
@@ -91,7 +91,8 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   upgrades with the working tree (`flask db upgrade` + `data/`), checks the schema against
   the models, crawls again and diffs both crawls. Exit 0 = upgrade ok and identical pages;
   expected differences are reviewed like `compare.sh`'s. URLs built by page scripts are
-  listed in `crawl.py` `JS_LINKS`, GET routes with side effects in `DENY`: update them with
+  listed in `crawl.py` `JS_LINKS` (the workbench's code views and details come from its rows
+  endpoint, `workbench_links()`), GET routes with side effects in `DENY`: update them with
   new pages.
 - For frontend changes (JS/CSS libraries, templates, page scripts):
   `tools/ui-check/ui-check.sh [REV]` loads ~16 pages of REV and of the working tree in
@@ -140,7 +141,11 @@ pytest -p no:cacheprovider --run-network   # + git clone and LDAP (~20 s) tests
   selection (API / MCP). The workbench's JSON endpoints (`/analysis/<id>/results/groups`,
   `rows`, `status`, `comment`, in `analysis/routes.py`) take JSON bodies; `status` / `comment`
   need the page's CSRF token in an `X-CSRFToken` header and take detection ids, checked to
-  belong to the analysis (`findings_query.detection_findings()`).
+  belong to the analysis (`findings_query.detection_findings()`). The workbench's results table
+  (`frontend/src/lib/results_table.ts`) is built from them: groups from one `groups` request
+  (every combination of the grouped fields), rows a page at a time (`WORKBENCH_PAGE_SIZE`);
+  the fields, their labels and enum values come from `findings_query.fields_info()`. Flask's
+  `jsonify` sorts object keys: never rely on the key order of an answer.
 - Finding lifecycle (`analysis/lifecycle.py`): `Finding.state` (new / open / fixed / reopened),
   first / last seen and fixed-in analyses, `Analysis.new_findings_count` / `fixed_findings_count`
   are recomputed from all the project's analyses by `update_lifecycle()`, which

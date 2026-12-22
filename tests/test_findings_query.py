@@ -184,6 +184,26 @@ def test_group_counts(q) -> None:
         module.group_counts(analysis_id, ["file"], within={"severity": "urgent"})
 
 
+def test_fields_info(q) -> None:
+    """Field descriptions for the clients: every field, enum values in display order, the
+    snippet not groupable, and values JSON can carry."""
+    import json
+
+    module, _ = q
+    info = {field["name"]: field for field in module.fields_info()}
+    assert list(info) == list(module.FIELDS)
+    assert info["severity"] == {
+        "name": "severity",
+        "label": "Severity",
+        "kind": "enum",
+        "groupable": True,
+        "values": ["critical", "high", "medium", "low", "info"],
+    }
+    assert info["status"]["values"] == [0, 1, 2]
+    assert not info["snippet"]["groupable"] and info["file"]["values"] == []
+    assert json.loads(json.dumps(module.fields_info())) == module.fields_info()
+
+
 def test_bulk_status_on_a_selection(q) -> None:
     """A selection (filters + group) resolves to findings on the server; the bulk change
     records one event per changed finding, all with the same batch id."""

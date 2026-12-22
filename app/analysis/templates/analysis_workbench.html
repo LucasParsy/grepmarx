@@ -21,53 +21,46 @@
         <div id="code" onclick="highlightSelectedCode()" class="split split-panel">
             <!-- Placeholder for the source code -->
         </div>
-        <!-- Panel for vulnerabilities listing and occurences table -->
-        <div id="results" class="split split-panel">
-            <!-- Listing of vulnerabilities -->
-            <div id="vulnerabilities" class="split split-bottom split-panel">
-                <div class="split-panel-block">
-                    <div class="list-group">
-                        {% for vulnerability in vulnerabilities %}
-                        <a href="#" onclick="ajaxOccurencesTable(this, '{{ vulnerability.id }}');" class="list-group-item workbench-list-group-item text-smallcaps">
-                            {% if vulnerability.severity == "critical" %}
-                            <span class="badge badge-sm bg-danger w-20p">C</span>
-                            {% endif %}
-                            {% if vulnerability.severity == "high" %}
-                            <span class="badge badge-sm bg-orange w-20p">H</span>
-                            {% endif %}
-                            {% if vulnerability.severity == "medium" %}
-                            <span class="badge badge-lg bg-warning w-20p">M</span>
-                            {% endif %}
-                            {% if vulnerability.severity == "low" %}
-                            <span class="badge badge-sm bg-info w-20p">L</span>
-                            {% endif %}
-                            {% if vulnerability.severity == "info" %}
-                            <span class="badge badge-sm bg-secondary w-20p">I</span>
-                            {% endif %}
-                            &nbsp;
-                            {{ vulnerability.title|replace('-',' ')|replace('_',' ') }}
-                            <span class="badge vulnerabilities-list bg-light">{{ vulnerability.detections|length }}</span>
-                        </a>
+        <!-- Results: toolbar and grouped table (filled by the page script) -->
+        <div id="results" class="split split-panel results-panel">
+            <div class="results-toolbar">
+                <div class="dropdown">
+                    <button id="group-picker" class="btn btn-sm btn-default dropdown-toggle" type="button"
+                        data-toggle="dropdown" data-boundary="viewport" aria-haspopup="true" aria-expanded="false"
+                        title="Group the results by up to {{ workbench.max_group_fields }} fields, in the order picked">
+                        Grouped by: <span id="group-picker-label"></span>
+                    </button>
+                    <div id="group-picker-menu" class="dropdown-menu"></div>
+                </div>
+                <button id="results-refresh" class="btn btn-sm btn-default" type="button" title="Reload the results">
+                    <span class="fas fa-sync-alt"></span>
+                </button>
+                <span id="results-total" class="text-muted text-sm"></span>
+                <div id="selection-actions" class="results-selection d-none">
+                    <span id="selection-count" class="text-sm"></span>
+                    <button id="selection-clear" class="btn btn-sm btn-link" type="button">Clear</button>
+                    <select id="bulk-status" class="form-control form-control-sm" aria-label="Status">
+                        {% for status in workbench.statuses %}
+                        <option value="{{ status.id }}">{{ status.name }}</option>
                         {% endfor %}
-                    </div>
+                    </select>
+                    <input id="bulk-reason" class="form-control form-control-sm" type="text"
+                        maxlength="{{ reason_max_length }}" placeholder="Reason (optional)" aria-label="Reason">
+                    <button id="bulk-status-apply" class="btn btn-sm btn-primary" type="button">Set status</button>
+                    <button class="btn btn-sm btn-default" type="button" data-toggle="modal"
+                        data-target="#modal-bulk-comment">
+                        <span class="fas fa-comment"></span> Comment
+                    </button>
                 </div>
             </div>
-            <!-- Vulnerability occurences table -->
-            <div id="occurences" class="split split-bottom split-panel">
-                <!-- Loading div -->
-                <div id="occurences-load" class="loader">
-                    <div class="spinner-border text-secondary loader-wheel" role="status">
-                        <span class="sr-only">Loading...</span>
-                    </div>
-                </div>
-                <div id="occurences-dyn" class="split-panel-block">
-                    <!-- Placeholder for occurences table -->
-                </div>
+            <div id="results-scroll" class="results-scroll">
+                <table id="results-table" class="table table-sm table-hover table-head-fixed occurences-table"></table>
+                <p id="results-message" class="text-muted text-center p-3 d-none"></p>
             </div>
         </div>
     </div>
 </div>
-    <!-- Vulnerability occurence details modal dialog -->
+<!-- Vulnerability occurence details modal dialog -->
 <div class="modal fade" id="modal-occurence-details" tabindex="-1" role="dialog" aria-labelledby="modal-default"
     aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
@@ -75,13 +68,33 @@
     </div>
 </div>
 <!-- End vulnerability occurence details modal dialog -->
-<!-- CSRF token sent with the triage status changes (saveStatus()) -->
+<!-- Comment on the selected results -->
+<div class="modal fade" id="modal-bulk-comment" tabindex="-1" role="dialog" aria-labelledby="modal-bulk-comment-title"
+    aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <form id="bulk-comment-form" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modal-bulk-comment-title">Comment on the selected results</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <textarea id="bulk-comment-text" class="form-control" rows="4" required
+                    maxlength="{{ comment_max_length }}" aria-label="Comment"></textarea>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Comment</button>
+            </div>
+        </form>
+    </div>
+</div>
+<!-- CSRF token sent with the triage status changes and comments -->
 <form id="triage-csrf" class="d-none">{{ triage_form.hidden_tag() }}</form>
 {% endblock content %}
 
 {% block javascripts %}
-{# Initial display: the first vulnerability's occurences and code #}
-<script type="application/json" id="workbench-data">
-{{ {"vulnerability": vulnerabilities[0].id | string, "detection": vulnerabilities[0].detections[0].id | string} | tojson }}
-</script>
+{# Results table settings: analysis, fields (filters and groups), statuses, page size #}
+<script type="application/json" id="workbench-data">{{ workbench | tojson }}</script>
 {% endblock javascripts %}
